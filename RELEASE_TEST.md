@@ -31,6 +31,16 @@ Release: `v_____`  Tester: `_____`  Date: `_____`
 - [ ] Mid-round join: a new player is made a Zombie after the outbreak.
 - [ ] (needs fix D2) Spy alive at round start gets the "Spy Kit" chat line and can plant a Freeze Mine (R / Attack with the Sapper).
 
+## 1b. ZM survival mode (any ported `zm_*` map, if one is installed)
+
+- [ ] Redline turns on (the outbreak countdown shows) even though the map name starts with `zm_`.
+- [ ] The outbreak chat line says "Hold your ground until the timer runs out!".
+- [ ] The round timer starts at the map's own time, or 4:00 (`sm_rlze_zm_roundtime`) if the map has none.
+- [ ] A Zombie keeps respawning after more than 3 deaths (no "Out of Zombie lives").
+- [ ] Round timer runs out with a Survivor alive: **Survivors** win ("held out" message).
+- [ ] All Survivors infected before time-out: Zombies win.
+- [ ] Next map is a `ze_*` map: timer running out gives the Zombies the win again and lives are limited.
+
 ## 2. Map buttons and items (`ze_ffvii_mako_reactor_v5_3_tf2`)
 
 - [ ] Green glow on normal map buttons, none on item buttons or `admin` buttons.

@@ -31,6 +31,9 @@ ConVar g_cvBackstabDamage;
 ConVar g_cvTauntInstakill;
 ConVar g_cvWorldWipeWin;
 ConVar g_cvZombieHeavyFood;
+ConVar g_cvZmMode;
+ConVar g_cvZmRoundTime;
+ConVar g_cvZmZombieLives;
 ConVar g_cvBlockZombieSuicide;
 ConVar g_cvAlphaReplace;
 ConVar g_cvLastHuman;
@@ -75,20 +78,42 @@ int  g_iMapRoundTime;
 int  g_iRoundTimerRef = INVALID_ENT_REFERENCE;
 int  g_iHookedTimerRef = INVALID_ENT_REFERENCE;
 bool g_bIsZeMap;
+bool g_bIsZmMap;
 
 bool IsModEnabled()
 {
     return g_cvEnabled != null && g_cvZeMapsOnly != null
         && g_cvEnabled.BoolValue
-        && (!g_cvZeMapsOnly.BoolValue || g_bIsZeMap);
+        && (!g_cvZeMapsOnly.BoolValue || g_bIsZeMap || g_bIsZmMap);
+}
+
+// ZM (zombie survival / hold-out) rules: Survivors win when the round timer runs out, Zombies
+// respawn without a life limit (sm_rlze_zm_zombie_lives) and the fallback round is short
+// (sm_rlze_zm_roundtime). On by default for zm_ maps; a map profile can force it either way.
+bool IsZmMode()
+{
+    if (g_cvZmMode == null)
+    {
+        return false;
+    }
+    int mode = g_cvZmMode.IntValue;
+    return (mode < 0) ? g_bIsZmMap : (mode == 1);
+}
+
+bool MapHasPrefix(const char[] mapName, const char[] prefix)
+{
+    char slashed[BUF_TINY];
+    Format(slashed, sizeof(slashed), "/%s", prefix);
+    return StrContains(mapName, prefix, false) == 0
+        || StrContains(mapName, slashed, false) != -1;
 }
 
 void UpdateMapEligibility()
 {
     char mapName[PLATFORM_MAX_PATH];
     GetCurrentMap(mapName, sizeof(mapName));
-    g_bIsZeMap = StrContains(mapName, "ze_", false) == 0
-        || StrContains(mapName, "/ze_", false) != -1;
+    g_bIsZeMap = MapHasPrefix(mapName, "ze_");
+    g_bIsZmMap = MapHasPrefix(mapName, "zm_");
 }
 
 bool g_bIsZombie[MAXPLAYERS + 1];
@@ -119,7 +144,7 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max
 public void OnPluginStart()
 {
     g_cvEnabled          = CreateConVar("sm_rlze_enabled", "1", "Enable Redline: Zombie Escape core.", _, true, 0.0, true, 1.0);
-    g_cvZeMapsOnly       = CreateConVar("sm_rlze_ze_maps_only", "1", "Only activate Redline ZE on maps with a ze_ prefix.", _, true, 0.0, true, 1.0);
+    g_cvZeMapsOnly       = CreateConVar("sm_rlze_ze_maps_only", "1", "Only activate Redline ZE on maps with a ze_ (escape) or zm_ (survival) prefix.", _, true, 0.0, true, 1.0);
     g_cvSetupTime        = CreateConVar("sm_rlze_setup_time", "9", "Seconds before Alpha Zombies are infected.", _, true, 3.0, true, 30.0);
     g_cvInfectRatio      = CreateConVar("sm_rlze_infect_ratio", "0.15", "Ratio of Humans chosen as Alpha Zombies (~15%).", _, true, 0.05, true, 0.50);
     g_cvAlphaHP          = CreateConVar("sm_rlze_alpha_hp", "15000", "Base HP for Alpha Zombies.", _, true, 1000.0, true, 50000.0);
@@ -131,6 +156,9 @@ public void OnPluginStart()
     g_cvBackstabDamage    = CreateConVar("sm_rlze_backstab_damage", "600", "Damage a Survivor Spy backstab deals to a Zombie (0 = stock instant kill).", _, true, 0.0, true, 50000.0);
     g_cvTauntInstakill    = CreateConVar("sm_rlze_taunt_instakill", "1", "Zombie taunt kills infect Survivors instantly (Survivor taunts on Zombies keep normal damage; Kamikaze excluded).", _, true, 0.0, true, 1.0);
     g_cvWorldWipeWin      = CreateConVar("sm_rlze_world_wipe_win", "1", "Survivors win when every Zombie is dead at once after a map hazard kill (e.g. the finale nuke).", _, true, 0.0, true, 1.0);
+    g_cvZmMode            = CreateConVar("sm_rlze_zm_mode", "-1", "ZM survival rules (Survivors win on time-out, unlimited Zombie lives): -1 = auto (on for zm_ maps), 0 = off, 1 = on.", _, true, -1.0, true, 1.0);
+    g_cvZmRoundTime       = CreateConVar("sm_rlze_zm_roundtime", "240", "Fallback round time in seconds in ZM mode if the map omits roundtime_new.", _, true, 60.0, true, 7200.0);
+    g_cvZmZombieLives     = CreateConVar("sm_rlze_zm_zombie_lives", "0", "Max lives per round for every Zombie in ZM mode (0 = infinite).", _, true, 0.0, true, 20.0);
     g_cvZombieHeavyFood   = CreateConVar("sm_rlze_zombie_heavy_food", "1", "Zombie Heavies keep their lunchbox secondary (Sandvich, Dalokohs, Steak...).", _, true, 0.0, true, 1.0);
 
     g_cvBlockZombieSuicide = CreateConVar("sm_rlze_block_zombie_suicide", "1", "After the outbreak, block kill / explode / spectate for Zombies (0 = off, 1 = Alpha Zombies only, 2 = all Zombies).", _, true, 0.0, true, 2.0);
@@ -479,7 +507,8 @@ public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
         }
     }
 
-    int roundSecs = (g_iMapRoundTime > 0) ? g_iMapRoundTime : g_cvDefaultRoundTime.IntValue;
+    int fallbackSecs = IsZmMode() ? g_cvZmRoundTime.IntValue : g_cvDefaultRoundTime.IntValue;
+    int roundSecs = (g_iMapRoundTime > 0) ? g_iMapRoundTime : fallbackSecs;
     SpawnOrUpdateRoundTimer(roundSecs);
 
     StartSetupCountdown();
@@ -608,7 +637,8 @@ void TriggerFirstInfection()
     g_bFirstInfectionDone = true;
     InfectNonSurvivorsAtOutbreak();
     StripSurvivorSpawnRooms();
-    PrintToChatAll("%s \x07FF4040%d Alpha Zombie%s \x07EBEBEBcrossed the Redline! Hold the line and escape!", RLZE_CHAT_TAG, infectedSoFar, (infectedSoFar == 1) ? "" : "s");
+    PrintToChatAll("%s \x07FF4040%d Alpha Zombie%s \x07EBEBEBcrossed the Redline! %s", RLZE_CHAT_TAG, infectedSoFar, (infectedSoFar == 1) ? "" : "s",
+        IsZmMode() ? "Hold your ground until the timer runs out!" : "Hold the line and escape!");
 
     Call_StartForward(g_fwdFirstInfection);
     Call_Finish();
@@ -1371,7 +1401,8 @@ public void Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast
     else
     {
         g_iLivesUsed[victim]++;
-        int maxLives = g_bIsAlpha[victim] ? g_cvAlphaLives.IntValue : g_cvZombieLives.IntValue;
+        int maxLives = IsZmMode() ? g_cvZmZombieLives.IntValue
+            : (g_bIsAlpha[victim] ? g_cvAlphaLives.IntValue : g_cvZombieLives.IntValue);
         if (maxLives > 0 && g_iLivesUsed[victim] >= maxLives)
         {
             g_bOutOfLives[victim] = true;
@@ -1639,7 +1670,16 @@ void SpawnOrUpdateRoundTimer(int seconds)
 
 public void OnRoundTimerFinished(const char[] output, int caller, int activator, float delay)
 {
-    if (g_bRoundActive)
+    if (!g_bRoundActive)
+    {
+        return;
+    }
+    if (IsZmMode())
+    {
+        PrintToChatAll("%s \x0766CCFFThe Survivors held out until the end! Survivors win!", RLZE_CHAT_TAG);
+        ForceTeamWin(TFTeam_Blue);
+    }
+    else
     {
         PrintToChatAll("%s \x07FF4040Round time expired! Zombies win!", RLZE_CHAT_TAG);
         ForceTeamWin(TFTeam_Red);

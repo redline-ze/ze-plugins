@@ -122,6 +122,9 @@ Each module auto-generates its own `.cfg` file inside `tf/cfg/sourcemod/` on fir
 | `sm_rlze_infect_stun` | `3.0` | Seconds a Survivor infected in place can't move or attack after turning (`0` = off). |
 | `sm_rlze_alpha_spawn_stun` | `3.0` | Seconds Alpha Zombies are stunned and ubered after spawning (`0` = off). |
 | `sm_rlze_strip_spawnrooms` | `1` | At the outbreak, remove BLU respawn rooms / visualizers and disable all resupply cabinets. |
+| `sm_rlze_zm_mode` | `-1` | ZM survival rules: Survivors win when the round timer runs out and Zombies respawn without a life limit. `-1` = on for `zm_*` maps only, `0` = off, `1` = on (a map profile can force it). |
+| `sm_rlze_zm_roundtime` | `240` | Round length in seconds in ZM mode when the map doesn't set its own (`roundtime_new`). |
+| `sm_rlze_zm_zombie_lives` | `0` | Max lives per round for every Zombie in ZM mode (`0` = infinite). |
 | `sm_rlze_alpha_replace` | `1` | If the last Zombie disconnects or goes to spectator, a random living Survivor becomes a new Alpha (needs 2+ Survivors) instead of the Survivors winning. |
 
 ### `redline_ze_mapbridge.cfg`
@@ -132,7 +135,7 @@ Each module auto-generates its own `.cfg` file inside `tf/cfg/sourcemod/` on fir
 | `sm_rlze_button_hit_range` | `108.0` | How close (to the button's nearest edge) a melee swing or shot must be to press a map button. |
 | `sm_rlze_zombie_buttons` | `1` | `1` lets Zombies press map buttons by hitting them too (CS:S ZE behaviour), `0` = Survivors only. A map profile's `human_only_buttons` overrides this. |
 | `sm_rlze_hud_timers` | `1` | Parse map `say` countdowns into up to 3 simultaneous live `⏱` HUD timers. |
-| `sm_rlze_allow_point_servercmd` | `1` | Set `sv_allow_point_servercommand` to `always` on active `ze_*` maps, restoring `official` otherwise. |
+| `sm_rlze_allow_point_servercmd` | `1` | Set `sv_allow_point_servercommand` to `always` on active `ze_*` / `zm_*` maps, restoring `official` otherwise. |
 | `sm_rlze_flashlight` | `1` | Enable the personal `F` / `!fl` / `!flashlight` / `impulse 100` dynamic flashlight. |
 | `sm_rlze_flashlight_range` | `950.0` | Maximum beam endpoint distance in Hammer units. |
 | `sm_rlze_stage_autowin` | `1` | Enable the 6.5-second BLU stage-win fallback after a recognized stage-clear banner. |

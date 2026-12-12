@@ -1384,6 +1384,12 @@ public Action Command_InterceptSay(int client, const char[] command, int argc)
     {
         CancelStageWinTimer();
         g_hStageWinTimer = CreateTimer(6.5, Timer_ForceStageBlueWin);
+        // Stage beaten: dead Zombies must not respawn and spill into the win (core also makes sure
+        // the round really ends, so this can't leave a Zombie-less round running).
+        if (LibraryExists("redline_ze"))
+        {
+            RLZE_BlockRespawnsStageCleared();
+        }
     }
 
     if (g_cvHudTimers.BoolValue && g_hTimeRegex != null && g_hTimeRegex.Match(rawText) > 0)

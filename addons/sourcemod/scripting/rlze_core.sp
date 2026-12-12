@@ -58,6 +58,10 @@ int   g_iRoundWinRef = INVALID_ENT_REFERENCE;
 // Round-end safety net: ForceTeamWin checks a moment later that the round really ended, and a
 // once-a-second check catches any team wipe no event reported (suicide, leaving, team switch...).
 bool   g_bAwaitingRoundEnd;
+
+// Stage beaten (rlze_mapbridge saw the map's stage-clear message): nobody respawns this round
+#define STAGE_CLEAR_END_DELAY 12.0
+bool   g_bRespawnBlocked;
 TFTeam g_tPendingWinTeam;
 
 // Outbreak countdown timer (kept so a round restart during setup can't start a second one)
@@ -144,6 +148,7 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max
     CreateNative("RLZE_IsRoundActive", Native_IsRoundActive);
     CreateNative("RLZE_SetRoundTime", Native_SetRoundTime);
     CreateNative("RLZE_InfectClient", Native_InfectClient);
+    CreateNative("RLZE_BlockRespawnsStageCleared", Native_BlockRespawnsStageCleared);
 
     g_fwdFirstInfection = new GlobalForward("RLZE_OnFirstInfection", ET_Ignore);
     g_fwdPlayerInfected = new GlobalForward("RLZE_OnPlayerInfected", ET_Ignore, Param_Cell, Param_Cell, Param_Cell);
@@ -271,6 +276,7 @@ public void OnMapStart()
     g_bRoundActive = false;
     g_bFirstInfectionDone = false;
     g_bAwaitingRoundEnd = false;
+    g_bRespawnBlocked = false;
     g_iMapRoundTime = 0;
     g_iRoundTimerRef = INVALID_ENT_REFERENCE;
     g_iHookedTimerRef = INVALID_ENT_REFERENCE;
@@ -502,6 +508,7 @@ public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
     g_bRoundActive = true;
     g_bFirstInfectionDone = false;
     g_bAwaitingRoundEnd = false;
+    g_bRespawnBlocked = false;
     g_bLastHumanDone = false;
     g_iSetupCountdown = g_cvSetupTime.IntValue;
     g_iWorldKillBurst = 0;
@@ -564,6 +571,7 @@ public void Event_RoundEnd(Event event, const char[] name, bool dontBroadcast)
     g_bRoundActive = false;
     g_bFirstInfectionDone = false;
     g_bAwaitingRoundEnd = false;
+    g_bRespawnBlocked = false;
 }
 
 public Action Timer_SetupCountdown(Handle timer)
@@ -1498,6 +1506,14 @@ public void Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast
         return;
     }
 
+    // Stage already beaten: whoever dies now sits out until the next round
+    if (g_bRespawnBlocked)
+    {
+        SitOutRestOfRound(victim);
+        RequestFrame(Frame_CheckWinConditions);
+        return;
+    }
+
     if (!g_bIsZombie[victim])
     {
         g_bIsZombie[victim] = true;
@@ -1651,6 +1667,50 @@ public Action Timer_RespawnDuringSetup(Handle timer, int userid)
     g_iZombieMaxHP[client] = 0;
     TF2_RespawnPlayer(client);
     return Plugin_Stop;
+}
+
+void SitOutRestOfRound(int client)
+{
+    g_bOutOfLives[client] = true;
+    RequestFrame(Frame_MoveEliminatedZombieToSpec, GetClientUserId(client));
+    PrintToChat(client, "%s \x0766CCFFThe stage is cleared: \x07EBEBEBno respawns until the next round.", RLZE_CHAT_TAG);
+}
+
+// The stage-clear win normally ends the round within seconds. If it somehow doesn't (the map undid it,
+// the win entity failed...), end it here so a round with no respawns can never run on with nobody left.
+public Action Timer_StageClearedEndRound(Handle timer)
+{
+    if (g_bRespawnBlocked && g_bRoundActive && g_bFirstInfectionDone
+        && GameRules_GetRoundState() == RoundState_RoundRunning)
+    {
+        ForceTeamWin(TFTeam_Blue, "stage cleared, round did not end on its own");
+    }
+    return Plugin_Stop;
+}
+
+public int Native_BlockRespawnsStageCleared(Handle plugin, int numParams)
+{
+    if (!IsModEnabled() || !g_bRoundActive || !g_bFirstInfectionDone || g_bRespawnBlocked)
+    {
+        return 0;
+    }
+
+    g_bRespawnBlocked = true;
+    LogMessage("Stage cleared: respawns blocked for the rest of the round.");
+
+    // Players already dead and waiting to respawn sit out too
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (IsClientInGame(i) && !IsPlayerAlive(i) && !g_bOutOfLives[i]
+            && (TF2_GetClientTeam(i) == TFTeam_Red || TF2_GetClientTeam(i) == TFTeam_Blue))
+        {
+            SitOutRestOfRound(i);
+        }
+    }
+
+    CreateTimer(STAGE_CLEAR_END_DELAY, Timer_StageClearedEndRound, _, TIMER_FLAG_NO_MAPCHANGE);
+    RequestFrame(Frame_CheckWinConditions);
+    return 0;
 }
 
 public void Frame_MoveEliminatedZombieToSpec(int userid)

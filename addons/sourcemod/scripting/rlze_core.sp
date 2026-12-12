@@ -53,6 +53,11 @@ int   g_iWorldKillBurst;
 float g_flLastSpawnTime[MAXPLAYERS + 1];
 int   g_iRoundWinRef = INVALID_ENT_REFERENCE;
 
+// Round-end safety net: ForceTeamWin checks a moment later that the round really ended, and a
+// once-a-second check catches any team wipe no event reported (suicide, leaving, team switch...).
+bool   g_bAwaitingRoundEnd;
+TFTeam g_tPendingWinTeam;
+
 // Outbreak countdown timer (kept so a round restart during setup can't start a second one)
 Handle g_hSetupTimer;
 
@@ -259,12 +264,15 @@ public void OnMapStart()
     g_iWorldKillBurst = 0;
     g_bRoundActive = false;
     g_bFirstInfectionDone = false;
+    g_bAwaitingRoundEnd = false;
     g_iMapRoundTime = 0;
     g_iRoundTimerRef = INVALID_ENT_REFERENCE;
     g_iHookedTimerRef = INVALID_ENT_REFERENCE;
 
     PrecacheSound("vo/nemesis.mp3", true);
     PrecacheSound(SND_LAST_HUMAN, true);
+
+    CreateTimer(1.0, Timer_WinConditionWatchdog, _, TIMER_REPEAT | TIMER_FLAG_NO_MAPCHANGE);
 }
 
 public void OnConfigsExecuted()
@@ -306,7 +314,8 @@ public void OnClientDisconnect(int client)
         {
             RequestFrame(Frame_ReplaceMissingZombies, client);
         }
-        RequestFrame(Frame_CheckWinConditions);
+        // The leaver can still read as in-game on their team next frame: skip them in the count
+        RequestFrame(Frame_CheckWinConditions, client);
     }
 }
 
@@ -391,7 +400,19 @@ public Action Command_ZombieSuicide(int client, const char[] command, int argc)
 // A second queued replacement is harmless: it sees the new Alpha on RED and does nothing.
 public void Event_PlayerTeam(Event event, const char[] name, bool dontBroadcast)
 {
-    if (event.GetBool("disconnect") || event.GetInt("team") != view_as<int>(TFTeam_Spectator))
+    if (event.GetBool("disconnect"))
+    {
+        return;
+    }
+
+    // Any team change mid-round can empty a team (the last Survivor going spectator, the last
+    // Zombie switching away): re-check the round once the change has gone through.
+    if (IsModEnabled() && g_bRoundActive && g_bFirstInfectionDone)
+    {
+        RequestFrame(Frame_CheckWinConditions);
+    }
+
+    if (event.GetInt("team") != view_as<int>(TFTeam_Spectator))
     {
         return;
     }
@@ -473,6 +494,7 @@ public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
 
     g_bRoundActive = true;
     g_bFirstInfectionDone = false;
+    g_bAwaitingRoundEnd = false;
     g_bLastHumanDone = false;
     g_iSetupCountdown = g_cvSetupTime.IntValue;
     g_iWorldKillBurst = 0;
@@ -534,6 +556,7 @@ public void Event_RoundEnd(Event event, const char[] name, bool dontBroadcast)
 {
     g_bRoundActive = false;
     g_bFirstInfectionDone = false;
+    g_bAwaitingRoundEnd = false;
 }
 
 public Action Timer_SetupCountdown(Handle timer)
@@ -1501,8 +1524,8 @@ public void Frame_CheckZombieWipe()
         }
     }
 
-    // A wipe is the map killing the horde together (a nuke): at least 2 Zombies, and at least half of
-    // the Zombies still in play, within WORLD_WIPE_WINDOW seconds. One Zombie falling into a kill pit
+    // A wipe is the map killing the horde together (a nuke): at least 2 Zombies (1 if only 1 is in
+    // play), and at least half of the Zombies still in play, within WORLD_WIPE_WINDOW seconds. One Zombie falling into a kill pit
     // while the rest wait on respawn timers is not a wipe.
     int activeZombies = 0;
     for (int i = 1; i <= MaxClients; i++)
@@ -1513,12 +1536,14 @@ public void Frame_CheckZombieWipe()
         }
     }
     bool burstRecent = (GetGameTime() - g_flWorldKillBurstLast) <= WORLD_WIPE_WINDOW;
-    bool massKill = burstRecent && g_iWorldKillBurst >= 2 && (g_iWorldKillBurst * 2) >= activeZombies;
+    // With a single Zombie in play (small servers) one map kill is the whole horde, as in CS:S
+    int minBurst = (activeZombies < 2) ? 1 : 2;
+    bool massKill = burstRecent && g_iWorldKillBurst >= minBurst && (g_iWorldKillBurst * 2) >= activeZombies;
 
     if (aliveZombies == 0 && aliveHumans > 0 && massKill)
     {
         PrintToChatAll("%s \x0766CCFFEvery Zombie was wiped out! Survivors win!", RLZE_CHAT_TAG);
-        ForceTeamWin(TFTeam_Blue);
+        ForceTeamWin(TFTeam_Blue, "map wiped every Zombie (nuke)");
     }
 }
 
@@ -1622,46 +1647,72 @@ public Action Command_JoinTeam(int client, const char[] command, int argc)
     return Plugin_Handled;
 }
 
-public void Frame_CheckWinConditions()
+// skipClient: a player who is leaving this frame and must not be counted (0 = none).
+public void Frame_CheckWinConditions(int skipClient)
 {
-    if (!g_bRoundActive || !g_bFirstInfectionDone)
+    if (!g_bRoundActive || !g_bFirstInfectionDone || !IsModEnabled())
     {
         return;
     }
 
     int aliveHumans = 0;
     int activeZombies = 0;
+    int players = 0;
 
     for (int i = 1; i <= MaxClients; i++)
     {
-        if (!IsClientInGame(i))
+        if (i == skipClient || !IsClientInGame(i) || IsClientSourceTV(i) || IsClientReplay(i))
         {
             continue;
         }
-        if (TF2_GetClientTeam(i) == TFTeam_Blue && IsPlayerAlive(i))
+        TFTeam team = TF2_GetClientTeam(i);
+        if (team == TFTeam_Blue && IsPlayerAlive(i))
         {
             aliveHumans++;
         }
-        else if (TF2_GetClientTeam(i) == TFTeam_Red && !g_bOutOfLives[i])
+        else if (team == TFTeam_Red && !g_bOutOfLives[i])
         {
             activeZombies++;
         }
+        if (team == TFTeam_Red || team == TFTeam_Blue || g_bOutOfLives[i])
+        {
+            players++;
+        }
     }
 
-    if (aliveHumans == 0 && activeZombies > 0)
+    // Nobody left playing at all: let the map run on, the next player's join restarts things
+    if (players == 0)
+    {
+        return;
+    }
+
+    // No Survivor alive (killed, suicided, left or went spectator): Zombies win, even if every
+    // Zombie has left too.
+    if (aliveHumans == 0)
     {
         PrintToChatAll("%s \x07FF4040All Survivors have fallen! Zombies win!", RLZE_CHAT_TAG);
-        ForceTeamWin(TFTeam_Red);
+        ForceTeamWin(TFTeam_Red, "no Survivor alive");
     }
-    else if (activeZombies == 0 && aliveHumans > 0)
+    else if (activeZombies == 0)
     {
         PrintToChatAll("%s \x0766CCFFThe Zombie Horde was eliminated! Survivors win!", RLZE_CHAT_TAG);
-        ForceTeamWin(TFTeam_Blue);
+        ForceTeamWin(TFTeam_Blue, "no Zombie left in play");
     }
     else
     {
         TryLastHumanBuff(aliveHumans, activeZombies);
     }
+}
+
+// Safety net for anything that empties a team without an event we act on.
+public Action Timer_WinConditionWatchdog(Handle timer)
+{
+    if (g_bRoundActive && g_bFirstInfectionDone && IsModEnabled()
+        && GameRules_GetRoundState() == RoundState_RoundRunning)
+    {
+        Frame_CheckWinConditions(0);
+    }
+    return Plugin_Continue;
 }
 
 void SpawnOrUpdateRoundTimer(int seconds)
@@ -1722,16 +1773,16 @@ public void OnRoundTimerFinished(const char[] output, int caller, int activator,
     if (IsZmMode())
     {
         PrintToChatAll("%s \x0766CCFFThe Survivors held out until the end! Survivors win!", RLZE_CHAT_TAG);
-        ForceTeamWin(TFTeam_Blue);
+        ForceTeamWin(TFTeam_Blue, "round timer ran out (ZM)");
     }
     else
     {
         PrintToChatAll("%s \x07FF4040Round time expired! Zombies win!", RLZE_CHAT_TAG);
-        ForceTeamWin(TFTeam_Red);
+        ForceTeamWin(TFTeam_Red, "round timer ran out");
     }
 }
 
-void ForceTeamWin(TFTeam team)
+void ForceTeamWin(TFTeam team, const char[] reason)
 {
     if (!g_bRoundActive)
     {
@@ -1739,25 +1790,103 @@ void ForceTeamWin(TFTeam team)
     }
     g_bRoundActive = false;
 
-    // Always our own entity with force_map_reset: a map's own game_round_win may be set not to reset
-    // the map, and then the next round starts with last round's map state (used items, opened doors...).
-    int winEnt = EntRefToEntIndex(g_iRoundWinRef);
-    if (winEnt == INVALID_ENT_REFERENCE || !IsValidEntity(winEnt))
+    char mapName[PLATFORM_MAX_PATH];
+    GetCurrentMap(mapName, sizeof(mapName));
+    LogMessage("Round end on %s: %s win (%s).", mapName, (team == TFTeam_Red) ? "Zombies" : "Survivors", reason);
+
+    g_bAwaitingRoundEnd = true;
+    g_tPendingWinTeam = team;
+    FireRoundWin(team, false);
+
+    // If the win didn't take, the round would run on with every Redline check switched off (deaths
+    // no longer infect, nothing can end it): look again shortly and retry.
+    CreateTimer(1.5, Timer_VerifyRoundWin, 1, TIMER_FLAG_NO_MAPCHANGE);
+}
+
+// Always our own entity with force_map_reset: a map's own game_round_win may be set not to reset
+// the map, and then the next round starts with last round's map state (used items, opened doors...).
+// useMapEntity: retry through one of the map's own game_round_win entities instead.
+void FireRoundWin(TFTeam team, bool useMapEntity)
+{
+    int winEnt = -1;
+    if (useMapEntity)
     {
-        winEnt = CreateEntityByName("game_round_win");
-        if (winEnt == -1)
+        int ent = -1;
+        while ((ent = FindEntityByClassname(ent, "game_round_win")) != -1)
         {
-            return;
+            if (EntIndexToEntRef(ent) != g_iRoundWinRef)
+            {
+                winEnt = ent;
+                break;
+            }
         }
-        DispatchKeyValue(winEnt, "targetname", "rlze_round_win");
-        DispatchKeyValue(winEnt, "force_map_reset", "1");
-        DispatchSpawn(winEnt);
-        g_iRoundWinRef = EntIndexToEntRef(winEnt);
+        if (winEnt != -1)
+        {
+            DispatchKeyValue(winEnt, "force_map_reset", "1");
+        }
+    }
+
+    if (winEnt == -1)
+    {
+        winEnt = EntRefToEntIndex(g_iRoundWinRef);
+        if (useMapEntity && winEnt != INVALID_ENT_REFERENCE && IsValidEntity(winEnt))
+        {
+            // Retry with a fresh entity rather than one that already failed once
+            AcceptEntityInput(winEnt, "Kill");
+            winEnt = INVALID_ENT_REFERENCE;
+        }
+        if (winEnt == INVALID_ENT_REFERENCE || !IsValidEntity(winEnt))
+        {
+            winEnt = CreateEntityByName("game_round_win");
+            if (winEnt == -1)
+            {
+                LogError("Could not create game_round_win.");
+                return;
+            }
+            DispatchKeyValue(winEnt, "targetname", "rlze_round_win");
+            DispatchKeyValue(winEnt, "force_map_reset", "1");
+            DispatchSpawn(winEnt);
+            ActivateEntity(winEnt);
+            g_iRoundWinRef = EntIndexToEntRef(winEnt);
+        }
     }
 
     SetVariantInt(view_as<int>(team));
     AcceptEntityInput(winEnt, "SetTeam");
     AcceptEntityInput(winEnt, "RoundWin");
+}
+
+public Action Timer_VerifyRoundWin(Handle timer, int attempt)
+{
+    if (!g_bAwaitingRoundEnd)
+    {
+        return Plugin_Stop; // the round ended (or a new one started)
+    }
+
+    RoundState state = GameRules_GetRoundState();
+    if (state != RoundState_RoundRunning && state != RoundState_Stalemate)
+    {
+        g_bAwaitingRoundEnd = false;
+        return Plugin_Stop; // ended, we just missed the event
+    }
+
+    char mapName[PLATFORM_MAX_PATH];
+    GetCurrentMap(mapName, sizeof(mapName));
+
+    if (attempt == 1)
+    {
+        LogError("Round win did not take on %s (round state %d): retrying through the map's game_round_win.", mapName, view_as<int>(state));
+        FireRoundWin(g_tPendingWinTeam, true);
+        CreateTimer(1.5, Timer_VerifyRoundWin, 2, TIMER_FLAG_NO_MAPCHANGE);
+        return Plugin_Stop;
+    }
+
+    // Last resort: no win screen, but the round restarts instead of running on half-dead
+    LogError("Round win still did not take on %s (round state %d): restarting the round.", mapName, view_as<int>(state));
+    PrintToChatAll("%s The round could not end normally, restarting it.", RLZE_CHAT_TAG);
+    g_bAwaitingRoundEnd = false;
+    ServerCommand("mp_restartgame 1");
+    return Plugin_Stop;
 }
 
 void SwitchTeamAlive(int client, TFTeam team)

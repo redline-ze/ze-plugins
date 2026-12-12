@@ -794,9 +794,9 @@ void InfectPlayer(int victim, int attacker = 0, bool alpha = false, int humanSna
         RequestFrame(Frame_ApplyTurnStun, pack);
     }
 
-    if (attacker >= 1 && attacker <= MaxClients && IsClientInGame(attacker))
+    if (!alpha && attacker >= 1 && attacker <= MaxClients && attacker != victim && IsClientInGame(attacker))
     {
-        PrintToChatAll("%s \x07FF4040%N \x07EBEBEBinfected \x0766CCFF%N\x07EBEBEB!", RLZE_CHAT_TAG, attacker, victim);
+        SendInfectionKillFeed(victim, attacker);
     }
 
     FireInfectedForward(victim, attacker, alpha);
@@ -805,6 +805,45 @@ void InfectPlayer(int victim, int attacker = 0, bool alpha = false, int humanSna
     {
         RequestFrame(Frame_CheckWinConditions);
     }
+}
+
+// Infections show in the kill feed (as "Zombie killed Survivor" with the Zombie's melee icon) instead of
+// a chat line, which flooded chat. The event goes to clients only: plugins never see it as a death.
+void SendInfectionKillFeed(int victim, int attacker)
+{
+    Event feed = CreateEvent("player_death", true);
+    if (feed == null)
+    {
+        return;
+    }
+
+    char icon[BUF_SMALL] = "skull";
+    int melee = GetPlayerWeaponSlot(attacker, TFWeaponSlot_Melee);
+    if (melee > MaxClients && IsValidEntity(melee))
+    {
+        char cls[BUF_MED];
+        GetEntityClassname(melee, cls, sizeof(cls));
+        if (StrContains(cls, "tf_weapon_", false) == 0)
+        {
+            strcopy(icon, sizeof(icon), cls[10]);
+        }
+    }
+
+    feed.SetInt("userid", GetClientUserId(victim));
+    feed.SetInt("victim_entindex", victim);
+    feed.SetInt("attacker", GetClientUserId(attacker));
+    feed.SetInt("inflictor_entindex", attacker);
+    feed.SetString("weapon", icon);
+    feed.SetString("weapon_logclassname", icon);
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (IsClientInGame(i) && !IsFakeClient(i))
+        {
+            feed.FireToClient(i);
+        }
+    }
+    feed.Cancel();
 }
 
 public void Frame_ApplyTurnStun(DataPack pack)

@@ -1,0 +1,26 @@
+{
+  "map": "ze_infected_tramway_v3_3_tf2",
+  "note": "TF2 resets func_brush every round (CS:S keeps it), so this map's first-round 'select default difficulty, then nuke everyone to reset' ran every round and looped. Without the nuke every round plays Easy (level 1).",
+  "edits": [
+    {
+      "why": "set_default_level: stop the 'Reseting game' nuke that fired every round",
+      "match": {"classname": "trigger_once", "targetname": "set_default_level"},
+      "remove_outputs": ["final_nuke,Enable", "Waiting for players", "Reseting game", "Executing game reset"]
+    },
+    {
+      "why": "relay_1_to_2: the next level can't carry over in TF2, so don't announce it",
+      "match": {"classname": "logic_relay", "targetname": "relay_1_to_2"},
+      "remove_outputs": ["Changing level to", "relay_ball_push_level_2,FireUser1"]
+    },
+    {
+      "why": "relay_2_to_3: same",
+      "match": {"classname": "logic_relay", "targetname": "relay_2_to_3"},
+      "remove_outputs": ["Changing level to", "relay_ball_push_level_3,FireUser1"]
+    },
+    {
+      "why": "relay_3_to_4: same",
+      "match": {"classname": "logic_relay", "targetname": "relay_3_to_4"},
+      "remove_outputs": ["Changing level to", "relay_ball_push_level_4,FireUser1"]
+    }
+  ]
+}

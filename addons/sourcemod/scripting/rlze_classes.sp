@@ -1226,7 +1226,7 @@ void ShowClassInfo(int client, bool zombie, TFClassType cls, bool automatic)
     {
         AddZombieClassLines(panel, cls);
         panel.DrawText(" ");
-        panel.DrawText("All Zombies: a melee kill infects the Human.");
+        panel.DrawText("All Zombies: one melee hit infects a Survivor (Demoman / Spy need more).");
         panel.DrawText("Taunt kills infect instantly. Aim at a Human to see their HP.");
     }
     else
@@ -1336,45 +1336,41 @@ void AddZombieClassLines(Panel panel, TFClassType cls)
         case TFClass_Scout:
         {
             AddInfoLine(panel, "- Fastest Zombie, but knocked back 10%% more.");
-            AddInfoLine(panel, "- Melee hits deal up to 50.");
         }
         case TFClass_Soldier:
         {
-            AddInfoLine(panel, "- Takes 15%% less knockback. Melee hits deal up to 80.");
+            AddInfoLine(panel, "- Takes 15%% less knockback.");
         }
         case TFClass_Pyro:
         {
-            AddInfoLine(panel, "- Takes 15%% less knockback. Melee hits deal up to 75.");
+            AddInfoLine(panel, "- Takes 15%% less knockback.");
         }
         case TFClass_DemoMan:
         {
-            AddInfoLine(panel, "- Takes 15%% less knockback. Melee hits deal up to 80.");
-            AddInfoLine(panel, "- You keep your shield: a charge hit deals up to 95.");
+            AddInfoLine(panel, "- Takes 15%% less knockback. You keep your shield.");
+            AddInfoLine(panel, "- A Survivor turns after %d of your melee hits.", RoundToNearest(GetCvarFloat("sm_rlze_infect_hits_demo", 2.0)));
         }
         case TFClass_Heavy:
         {
             AddInfoLine(panel, "- The tank: takes %d%% less knockback.", RoundToNearest((1.0 - GetCvarFloat("sm_rlze_kb_heavy_mult", 0.5)) * 100.0));
-            AddInfoLine(panel, "- You keep your Sandvich / food. Melee hits deal up to 85.");
+            AddInfoLine(panel, "- You keep your Sandvich / food.");
             AddInfoLine(panel, "- The GRU and other health-drain melees become Fists.");
-        }
-        case TFClass_Engineer:
-        {
-            AddInfoLine(panel, "- Melee hits deal up to 65.");
         }
         case TFClass_Medic:
         {
-            AddInfoLine(panel, "- Knocked back 10%% more. Melee hits deal up to 70.");
+            AddInfoLine(panel, "- Knocked back 10%% more.");
         }
         case TFClass_Sniper:
         {
             AddInfoLine(panel, "- Swing your melee at a wall to climb it: one boost every %.1fs,", GetCvarFloat("sm_rlze_sniper_climb_cooldown", 1.5));
             AddInfoLine(panel, "  up to %d before you have to land.", RoundToNearest(GetCvarFloat("sm_rlze_sniper_climb_max", 3.0)));
-            AddInfoLine(panel, "- Knocked back 10%% more. Melee hits deal up to 70.");
+            AddInfoLine(panel, "- Knocked back 10%% more.");
         }
         case TFClass_Spy:
         {
             AddInfoLine(panel, "- You keep the Invis Watch / Dead Ringer (cloak drains faster).");
-            AddInfoLine(panel, "- Knocked back 10%% more. Melee hits deal up to 65.");
+            AddInfoLine(panel, "- Knocked back 10%% more. A backstab infects at once;");
+            AddInfoLine(panel, "  other hits: a Survivor turns after %d of them.", RoundToNearest(GetCvarFloat("sm_rlze_infect_hits_spy", 2.0)));
         }
     }
     AddInfoLine(panel, "- Zombies take no fall damage.");

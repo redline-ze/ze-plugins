@@ -42,6 +42,8 @@ ConVar g_cvLastHumanUber;
 ConVar g_cvInfectStun;
 ConVar g_cvAlphaSpawnStun;
 ConVar g_cvStripSpawnRooms;
+ConVar g_cvInfectHitsDemo;
+ConVar g_cvInfectHitsSpy;
 
 bool g_bLastHumanDone;
 
@@ -131,6 +133,7 @@ bool g_bOutOfLives[MAXPLAYERS + 1];
 int  g_iLivesUsed[MAXPLAYERS + 1];
 int  g_iZombieMaxHP[MAXPLAYERS + 1];
 bool g_bWasHumanAtOutbreak[MAXPLAYERS + 1];
+int  g_iInfectHits[MAXPLAYERS + 1];      // Zombie Demoman / Spy melee hits this Survivor has taken
 
 public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max)
 {
@@ -178,6 +181,9 @@ public void OnPluginStart()
     g_cvInfectStun        = CreateConVar("sm_rlze_infect_stun", "3.0", "Seconds a Survivor infected in place is stunned (can't move or attack) after turning (0 = off).", _, true, 0.0, true, 10.0);
     g_cvAlphaSpawnStun    = CreateConVar("sm_rlze_alpha_spawn_stun", "3.0", "Seconds Alpha Zombies are stunned and ubered after spawning, giving Survivors a head start (0 = off).", _, true, 0.0, true, 20.0);
     g_cvStripSpawnRooms   = CreateConVar("sm_rlze_strip_spawnrooms", "1", "At the outbreak, remove BLU respawn rooms / visualizers and disable every resupply cabinet so Survivors can't hide or refill.", _, true, 0.0, true, 1.0);
+
+    g_cvInfectHitsDemo    = CreateConVar("sm_rlze_infect_hits_demo", "2", "Melee hits from Zombie Demomen a Survivor takes before turning (every other Zombie class infects in one hit).", _, true, 1.0, true, 10.0);
+    g_cvInfectHitsSpy     = CreateConVar("sm_rlze_infect_hits_spy", "2", "Melee hits from Zombie Spies a Survivor takes before turning (a backstab always infects at once).", _, true, 1.0, true, 10.0);
 
     AutoExecConfig(true, "redline_ze_core");
     UpdateMapEligibility();
@@ -483,6 +489,7 @@ void ResetClientState(int client)
     g_iLivesUsed[client] = 0;
     g_iZombieMaxHP[client] = 0;
     g_bWasHumanAtOutbreak[client] = false;
+    g_iInfectHits[client] = 0;
 }
 
 public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
@@ -714,6 +721,7 @@ void InfectPlayer(int victim, int attacker = 0, bool alpha = false, int humanSna
     g_bIsAlpha[victim] = alpha;
     g_bOutOfLives[victim] = false;
     g_iLivesUsed[victim] = 0;
+    g_iInfectHits[victim] = 0;
 
     int baseHP = alpha ? g_cvAlphaHP.IntValue : g_cvZombieHP.IntValue;
     if (alpha && humanSnapshot > 4)
@@ -1209,14 +1217,40 @@ public Action OnClientTakeDamage(int victim, int &attacker, int &inflictor, floa
         return Plugin_Changed;
     }
 
-    if (RoundToCeil(damage) >= GetClientHealth(victim))
+    // Otakutf style: one Zombie melee hit turns a Survivor, whatever their health (eating or being
+    // healed can't out-heal a Zombie). Zombie Demomen and Spies need a few hits instead, counted per
+    // Survivor; their hits still deal (capped) damage, and a hit that would kill infects too.
+    int hitsNeeded = GetInfectHitsNeeded(TF2_GetPlayerClass(attacker), damagecustom);
+    if (hitsNeeded > 1)
+    {
+        g_iInfectHits[victim]++;
+    }
+    if (hitsNeeded <= 1 || g_iInfectHits[victim] >= hitsNeeded
+        || RoundToCeil(damage) >= GetClientHealth(victim))
     {
         damage = 0.0;
         InfectPlayer(victim, attacker, false);
         return Plugin_Handled;
     }
 
+    PrintCenterText(victim, "Zombie hit! %d more and you turn.", hitsNeeded - g_iInfectHits[victim]);
     return result;
+}
+
+int GetInfectHitsNeeded(TFClassType zombieClass, int damagecustom)
+{
+    switch (zombieClass)
+    {
+        case TFClass_DemoMan:
+        {
+            return g_cvInfectHitsDemo.IntValue;
+        }
+        case TFClass_Spy:
+        {
+            return (damagecustom == TF_CUSTOM_BACKSTAB) ? 1 : g_cvInfectHitsSpy.IntValue;
+        }
+    }
+    return 1;
 }
 
 // Taunt kills that should kill outright. The Soldier Kamikaze (TF_CUSTOM_TAUNT_GRENADE) is left out on
@@ -1348,6 +1382,7 @@ void ResetHumanVitals(int client)
     g_bIsZombie[client] = false;
     g_bIsAlpha[client] = false;
     g_iZombieMaxHP[client] = 0;
+    g_iInfectHits[client] = 0;
 
     TF2_RegeneratePlayer(client);
     SetEntityHealth(client, GetClassBaseMaxHealth(TF2_GetPlayerClass(client)));

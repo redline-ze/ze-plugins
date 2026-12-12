@@ -10,7 +10,7 @@ Findings are numbered (`R1`…`R7`) so the checklist at the bottom can reference
 
 | ID | Severity | Area | Issue |
 |---|---|---|---|
-| R1 | **Bug** | `rlze_items` | `GetUseKeyName()` always returns `"R"` (switch fallthrough) |
+| R1 | ~~Bug~~ Not a bug | `rlze_items` | ~~`GetUseKeyName()` always returns `"R"`~~ (SourcePawn switches do not fall through) |
 | R2 | Process | versioning | 4 of 7 plugins hardcode the version string; nothing checks they match |
 | R3 | Docs | include / README / CHANGELOG | stale and duplicated doc comments, mangled banner, unreleased plugin documented as shipped |
 | R4 | Robustness | `rlze_mapbridge` | entity state capped at 2048 edicts, failures are silent |
@@ -20,9 +20,9 @@ Findings are numbered (`R1`…`R7`) so the checklist at the bottom can reference
 
 ---
 
-## R1 — `GetUseKeyName()` always prints "R" (bug)
+## R1 — `GetUseKeyName()` (retracted: not a bug)
 
-[`rlze_items.sp:529`](../addons/sourcemod/scripting/rlze_items.sp#L529)
+[`rlze_items.sp`](../addons/sourcemod/scripting/rlze_items.sp) `GetUseKeyName()`
 
 ```pawn
 case USEKEY_E:      strcopy(buffer, maxlen, "E");
@@ -30,14 +30,10 @@ case USEKEY_MOUSE3: strcopy(buffer, maxlen, "Mouse3 (middle click)");
 default:            strcopy(buffer, maxlen, "R");
 ```
 
-Pawn `switch` falls through when a case has no `break`, so all three assignments run in order and the
-buffer always ends up as `"R"`.
-
-Impact: the pickup hint says *"Press **R** to use it"* and the item HUD shows `[R] READY` even when
-`sm_rlze_item_use_key` is `0` (`E`, the new 1.3.9 default) or `2` (`Mouse3`). That directly contradicts the
-headline change of this release.
-
-`-E` does not warn about fallthrough, so CI cannot catch this. Fix: `break;` after each `case`.
+The first draft of this review said this falls through and always yields `"R"`. That is C behaviour, not
+SourcePawn: a SourcePawn `case` never falls through, and `break` is not allowed inside a `switch` (adding it
+makes `spcomp64` fail). The function already returns the right key name. No change needed; the B1 tests
+below stay useful as a plain regression check.
 
 ## R2 — Version strings are half literal, half macro
 
@@ -127,7 +123,6 @@ verified in game yet.
 
 ## A. Fixes to make
 
-- [ ] **R1** add `break;` to each `case` in `GetUseKeyName()` ([`rlze_items.sp:529`](../addons/sourcemod/scripting/rlze_items.sp#L529))
 - [ ] **R2a** replace the literal `"1.3.9"` with `RLZE_VERSION` in `rlze_core`, `rlze_combat`, `rlze_classes`, `rlze_mapbridge`
 - [ ] **R2b** add a CI step that fails when the 7 `version =` lines, `RLZE_VERSION` and the README badge disagree
 - [ ] **R3a** fix the stacked doc comments above `RLZE_IsEnabled()` in `redline_ze.inc`
@@ -143,14 +138,13 @@ verified in game yet.
 
 Use `ze_nuke_v2_tf2` for the quick pass and the largest ported map for the edict / button pass.
 
-### B1. Item use-key hint (regression test for R1)
+### B1. Item use-key hint (regression check)
 
 - [ ] `sm_rlze_item_use_key 0` → pick up an item: the chat hint says **`E`**, the HUD shows `[E] READY`,
       and pressing `E` uses the item
 - [ ] `sm_rlze_item_use_key 2` → hint says **`Mouse3 (middle click)`**, HUD shows it, middle-click uses the item
 - [ ] `sm_rlze_item_use_key 1` → hint and HUD say **`R`**, reload key uses the item
 - [ ] the same three hold for `!item` users without a key press
-- [ ] after the R1 fix, all three above pass (before the fix, all three say `R`)
 
 ### B2. Version consistency (regression test for R2)
 

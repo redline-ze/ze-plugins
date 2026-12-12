@@ -12,6 +12,8 @@
 #define REQUIRE_PLUGIN
 
 #define METAL_AMMO_OFFSET   3
+#define MAX_LOOSENED_BUILDINGS 64
+#define COLLISION_GROUP_DEBRIS_TRIGGER_ID 2
 
 public Plugin myinfo =
 {
@@ -41,6 +43,14 @@ ConVar g_cvCloakTimeScale;
 ConVar g_cvPersonalTeleporters;
 ConVar g_cvLeaderCooldown;
 ConVar g_cvClassInfo;
+ConVar g_cvBuildingPassThrough;
+ConVar g_cvNoBuildTeleRadius;
+
+// Engineer buildings that Survivors (other than the builder) walk through, see "Building pass-through"
+ArrayList g_hBuildings;                    // entity references of every obj_* building
+int    g_iLoosenedRef[MAXPLAYERS + 1][MAX_LOOSENED_BUILDINGS];
+int    g_iLoosenedGroup[MAXPLAYERS + 1][MAX_LOOSENED_BUILDINGS];
+int    g_iLoosenedCount[MAXPLAYERS + 1];
 
 // Class info box: which (team, class) pages a player has seen this map, and whether they hid them
 int    g_iInfoShownMask[MAXPLAYERS + 1];
@@ -86,9 +96,13 @@ public void OnPluginStart()
 
     g_cvClassInfo       = CreateConVar("sm_rlze_class_info", "1", "Show a short info box about Redline's changes the first time a player spawns as each class (per team, per map).", _, true, 0.0, true, 1.0);
 
+    g_cvBuildingPassThrough = CreateConVar("sm_rlze_building_passthrough", "1", "Survivors walk through Engineer buildings they didn't build (an Engineer still collides with his own). Zombies are still blocked.", _, true, 0.0, true, 1.0);
+    g_cvNoBuildTeleRadius = CreateConVar("sm_rlze_nobuild_teleport_radius", "192.0", "Engineers can't place a building this close to a map teleport destination, so Zombies can't be trapped where they land (0 = off).", _, true, 0.0, true, 1000.0);
+
     AutoExecConfig(true, "redline_ze_classes");
 
     g_hMines  = new ArrayList(sizeof(FreezeMine));
+    g_hBuildings = new ArrayList();
     g_hHudEsp = CreateHudSynchronizer();
 
     HookEvent("teamplay_round_start", Event_RoundStart, EventHookMode_PostNoCopy);
@@ -97,6 +111,8 @@ public void OnPluginStart()
     HookEvent("player_spawn", Event_PlayerSpawn);
     HookEvent("post_inventory_application", Event_PostInventoryApplication);
     HookEvent("player_builtobject", Event_PlayerBuiltObject);
+    HookEvent("player_builtobject", Event_CheckNoBuildZone);
+    HookEvent("player_dropobject", Event_CheckNoBuildZone);
 
     AddCommandListener(Command_VoiceMenu, "voicemenu");
 
@@ -118,11 +134,13 @@ public void OnPluginStart()
         }
     }
     HookExistingTeleporters();
+    TrackExistingBuildings();
 }
 
 public void OnMapStart()
 {
     HookExistingTeleporters();
+    TrackExistingBuildings();
     g_iBeamSprite = PrecacheModel("materials/sprites/laserbeam.vmt", true);
     g_iHaloSprite = PrecacheModel("materials/sprites/glow01.vmt", true);
     PrecacheModel("models/buildables/sapper_placed.mdl", true);
@@ -152,8 +170,11 @@ public void OnClientPutInServer(int client)
     g_flNextCloakWarning[client] = 0.0;
     g_flNextBanNotice[client] = 0.0;
     g_flCloakMeterSet[client] = -1.0;
+    g_iLoosenedCount[client] = 0;
 
     SDKHook(client, SDKHook_OnTakeDamage, OnClientTakeDamage);
+    SDKHook(client, SDKHook_PreThink, OnClientPreThink);
+    SDKHook(client, SDKHook_PostThinkPost, OnClientPostThinkPost);
 }
 
 public void OnClientDisconnect(int client)
@@ -454,6 +475,11 @@ public Action Timer_DrainSpyCloak(Handle timer)
 
 public void OnEntityCreated(int entity, const char[] classname)
 {
+    if (entity > MaxClients && StrContains(classname, "obj_", false) == 0 && g_hBuildings != null)
+    {
+        g_hBuildings.Push(EntIndexToEntRef(entity));
+    }
+
     if (StrEqual(classname, "obj_teleporter", false))
     {
         SDKHook(entity, SDKHook_StartTouch, OnTeleporterTouch);
@@ -499,6 +525,166 @@ public Action OnTeleporterTouch(int entity, int other)
     }
 
     return Plugin_Continue;
+}
+
+// ------------------------------------------------------------------------
+// Building pass-through: Survivors walk through Engineer buildings they didn't build, so a teammate's
+// teleporter or sentry can't block a corridor (Zombies are still blocked, and every Engineer still
+// stands on his own buildings and teleporter). TF2 can't make a building solid to one player and not
+// another, so while a Survivor's own movement runs (PreThink .. PostThinkPost) the other Engineers'
+// buildings are switched to a collision group player movement ignores, then switched back.
+// ------------------------------------------------------------------------
+
+void TrackExistingBuildings()
+{
+    if (g_hBuildings == null)
+    {
+        return;
+    }
+    g_hBuildings.Clear();
+    int ent = -1;
+    while ((ent = FindEntityByClassname(ent, "obj_*")) != -1)
+    {
+        g_hBuildings.Push(EntIndexToEntRef(ent));
+    }
+}
+
+public void OnClientPreThink(int client)
+{
+    g_iLoosenedCount[client] = 0;
+    if (g_hBuildings.Length == 0 || !g_cvBuildingPassThrough.BoolValue || !IsPlayerAlive(client)
+        || TF2_GetClientTeam(client) != TFTeam_Blue || !IsRedlineRound() || RLZE_IsPlayerZombie(client))
+    {
+        return;
+    }
+
+    for (int i = g_hBuildings.Length - 1; i >= 0; i--)
+    {
+        int ref = g_hBuildings.Get(i);
+        int building = EntRefToEntIndex(ref);
+        if (building == INVALID_ENT_REFERENCE || !IsValidEntity(building))
+        {
+            g_hBuildings.Erase(i);
+            continue;
+        }
+        if (g_iLoosenedCount[client] >= MAX_LOOSENED_BUILDINGS
+            || !HasEntProp(building, Prop_Send, "m_hBuilder")
+            || GetEntPropEnt(building, Prop_Send, "m_hBuilder") == client)
+        {
+            continue;
+        }
+
+        int n = g_iLoosenedCount[client]++;
+        g_iLoosenedRef[client][n] = ref;
+        g_iLoosenedGroup[client][n] = GetEntProp(building, Prop_Send, "m_CollisionGroup");
+        SetEntProp(building, Prop_Send, "m_CollisionGroup", COLLISION_GROUP_DEBRIS_TRIGGER_ID);
+    }
+}
+
+public void OnClientPostThinkPost(int client)
+{
+    for (int n = g_iLoosenedCount[client] - 1; n >= 0; n--)
+    {
+        int building = EntRefToEntIndex(g_iLoosenedRef[client][n]);
+        if (building != INVALID_ENT_REFERENCE && IsValidEntity(building))
+        {
+            SetEntProp(building, Prop_Send, "m_CollisionGroup", g_iLoosenedGroup[client][n]);
+        }
+    }
+    g_iLoosenedCount[client] = 0;
+}
+
+// ------------------------------------------------------------------------
+// No-build zones: a building placed (or redeployed) next to where a map teleport drops players would
+// trap Zombies the moment they arrive (best_korea). It is removed, its metal refunded.
+// ------------------------------------------------------------------------
+
+public void Event_CheckNoBuildZone(Event event, const char[] name, bool dontBroadcast)
+{
+    float radius = g_cvNoBuildTeleRadius.FloatValue;
+    if (radius <= 0.0 || !IsRedlineRound())
+    {
+        return;
+    }
+
+    int builder = GetClientOfUserId(event.GetInt("userid"));
+    int building = event.GetInt("index");
+    if (builder <= 0 || !IsClientInGame(builder) || building <= MaxClients || !IsValidEntity(building))
+    {
+        return;
+    }
+
+    float pos[VEC3_LEN];
+    GetEntPropVector(building, Prop_Data, "m_vecAbsOrigin", pos);
+    if (!IsNearTeleportDestination(pos, radius))
+    {
+        return;
+    }
+
+    int cost = 0;
+    switch (view_as<TFObjectType>(GetEntProp(building, Prop_Send, "m_iObjectType")))
+    {
+        case TFObject_Dispenser: cost = 100;
+        case TFObject_Teleporter: cost = 50;
+        case TFObject_Sentry: cost = 100;
+    }
+
+    RemoveEntity(building);
+    if (IsPlayerAlive(builder) && cost > 0)
+    {
+        int metal = GetEntProp(builder, Prop_Data, "m_iAmmo", 4, METAL_AMMO_OFFSET) + cost;
+        SetEntProp(builder, Prop_Send, "m_iAmmo", (metal > 200) ? 200 : metal, 4, METAL_AMMO_OFFSET);
+    }
+    PrintToChat(builder, "%s \x07FF4040You can't build this close to a map teleport exit. \x07EBEBEBYour metal was refunded.", RLZE_CHAT_TAG);
+}
+
+// Every place a trigger_teleport sends players to (info_teleport_destination or any named target)
+bool IsNearTeleportDestination(const float pos[VEC3_LEN], float radius)
+{
+    StringMap targets = new StringMap();
+    char name[BUF_MED];
+    int ent = -1;
+    while ((ent = FindEntityByClassname(ent, "trigger_teleport")) != -1)
+    {
+        GetEntPropString(ent, Prop_Data, "m_target", name, sizeof(name));
+        if (name[0] != '\0')
+        {
+            StrToLower(name);
+            targets.SetValue(name, 1);
+        }
+    }
+
+    bool near = false;
+    int maxEnts = GetMaxEntities();
+    for (ent = MaxClients + 1; targets.Size > 0 && ent < maxEnts && !near; ent++)
+    {
+        if (!IsValidEntity(ent) || !HasEntProp(ent, Prop_Data, "m_iName"))
+        {
+            continue;
+        }
+        GetEntPropString(ent, Prop_Data, "m_iName", name, sizeof(name));
+        int dummy;
+        StrToLower(name);
+        if (name[0] == '\0' || !targets.GetValue(name, dummy))
+        {
+            continue;
+        }
+
+        float destPos[VEC3_LEN];
+        GetEntPropVector(ent, Prop_Data, "m_vecAbsOrigin", destPos);
+        near = GetVectorDistance(pos, destPos) <= radius;
+    }
+
+    delete targets;
+    return near;
+}
+
+void StrToLower(char[] str)
+{
+    for (int i = 0; str[i] != '\0'; i++)
+    {
+        str[i] = CharToLower(str[i]);
+    }
 }
 
 public Action OnSentrySpawnPre(int entity)
@@ -1309,6 +1495,14 @@ void AddHumanClassLines(Panel panel, TFClassType cls)
         {
             AddInfoLine(panel, "- You can only build Mini-Sentries.");
             AddInfoLine(panel, "- You regain %d metal every 2 seconds.", g_cvEngiMetalRegen.IntValue);
+            if (g_cvNoBuildTeleRadius.FloatValue > 0.0)
+            {
+                AddInfoLine(panel, "- No building next to map teleport exits.");
+            }
+            if (g_cvBuildingPassThrough.BoolValue)
+            {
+                AddInfoLine(panel, "- Other Survivors walk through your buildings.");
+            }
             if (g_cvPersonalTeleporters.BoolValue)
             {
                 AddInfoLine(panel, "- Your teleporter only works for you.");

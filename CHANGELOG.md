@@ -19,6 +19,8 @@ Release notes for Redline ZE. The newest release is also summarised in the [READ
   * **Every round resets the map (`rlze_core`):** Plugin-ended rounds always use Redline's own `game_round_win` with `force_map_reset`, never a map's own one, which can be set not to reset the map.
   * **Item diagnostics (`rlze_items`):** The server log now says how many map items were found each round, and why an item use did nothing (buttons locked by the map, or missing).
   * **`!nomlist` / `!noms` (`rlze_votes`):** Shows the maps nominated for the next map vote and who nominated them. Nominations are capped at 4 maps, one per player (`sm_rlze_max_nominations`, sets mapchooser's `sm_mapvote_include`; `0` leaves mapchooser alone).
+* **Ported-map audit fixes:**
+  * **Templated items (`rlze_items`):** Items a map spawns from a `point_template` (`templated 1` in the profile) can now be picked up. The template removes them at map start, so the plugin now waits for the template's `OnEntitySpawned` and finds the new carrier by name, or by name plus the `&0001` suffix a template adds when it renames what it spawns; the item's buttons are found with the same suffix. Items that are not templated work as before.
 
 ## v1.3.9
 

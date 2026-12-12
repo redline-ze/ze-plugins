@@ -31,6 +31,9 @@ public Plugin myinfo =
 //   * parents the carrier to the player so everything the map parented to the item follows the holder,
 //   * lets the holder use the item with E / !item by pressing the item's child func_button(s),
 //   * drops the item where the holder died / was infected / left.
+// Items marked "templated" in the profile are removed by their point_template at map spawn and only exist
+// once the map ForceSpawns the template: their carrier is picked up from the template's OnEntitySpawned,
+// by name, or by name + the "&0001" suffix a template without "Preserve entity names" adds.
 // ========================================================================
 
 #define MAX_ITEMS          64
@@ -55,6 +58,7 @@ char  g_sItemRelay[MAX_ITEMS][BUF_MED];
 char  g_sItemButtons[MAX_ITEMS][BUF_TEXT];
 bool  g_bItemAbility[MAX_ITEMS];
 bool  g_bItemTemplated[MAX_ITEMS];
+char  g_sItemSuffix[MAX_ITEMS][BUF_SMALL];   // "&0001"-style name fixup of a templated carrier, else empty
 int   g_iItemCarrier[MAX_ITEMS];
 int   g_iItemSprite[MAX_ITEMS];
 int   g_iItemOwner[MAX_ITEMS];
@@ -91,6 +95,8 @@ public void OnPluginStart()
     RegConsoleCmd("sm_dropitem", Command_DropItem, "Drop the map item you are holding.");
     RegConsoleCmd("sm_drop", Command_DropItem, "Drop the map item you are holding.");
     AddCommandListener(Listener_DropItem, "dropitem");
+
+    HookEntityOutput("point_template", "OnEntitySpawned", Output_TemplateSpawned);
 
     CreateTimer(0.5, Timer_Maintain, _, TIMER_REPEAT);
     CreateTimer(0.1, Timer_WalkPickup, _, TIMER_REPEAT);
@@ -171,6 +177,7 @@ void LoadItemProfile()
 
             g_bItemAbility[i]   = StrEqual(type, "ability", false);
             g_bItemTemplated[i] = (kv.GetNum("templated", 0) != 0);
+            g_sItemSuffix[i][0] = '\0';
             g_iItemCarrier[i]   = INVALID_ENT_REFERENCE;
             g_iItemSprite[i]    = INVALID_ENT_REFERENCE;
             g_iItemOwner[i]     = 0;
@@ -215,6 +222,104 @@ int FindButtonByName(const char[] name)
     return ent;
 }
 
+// A templated item's buttons come from the same template, so they carry the carrier's name suffix
+int FindItemButton(int idx, const char[] name)
+{
+    if (g_sItemSuffix[idx][0] != '\0')
+    {
+        char fixed[BUF_MED];
+        FormatEx(fixed, sizeof(fixed), "%s%s", name, g_sItemSuffix[idx]);
+        int ent = FindButtonByName(fixed);
+        if (ent != -1)
+        {
+            return ent;
+        }
+    }
+    return FindButtonByName(name);
+}
+
+bool IsCarrierTaken(int ent, int exceptIdx)
+{
+    for (int j = 0; j < g_iItemCount; j++)
+    {
+        if (j != exceptIdx && EntRefToEntIndex(g_iItemCarrier[j]) == ent)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The item's carrier prop. Templated items also match "<name>&NNNN" (template name fixup), never a
+// longer name such as "<name>_2".
+int FindItemCarrier(int idx)
+{
+    int len = strlen(g_sItemName[idx]);
+    int ent = -1;
+    char buf[BUF_MED];
+    while ((ent = FindEntityByClassname(ent, "prop_dynamic")) != -1)
+    {
+        GetEntPropString(ent, Prop_Data, "m_iName", buf, sizeof(buf));
+        if (StrEqual(buf, g_sItemName[idx], false))
+        {
+            if (!IsCarrierTaken(ent, idx))
+            {
+                return ent;
+            }
+        }
+        else if (g_bItemTemplated[idx] && buf[len] == '&' && strncmp(buf, g_sItemName[idx], len, false) == 0
+            && !IsCarrierTaken(ent, idx))
+        {
+            return ent;
+        }
+    }
+    return -1;
+}
+
+void BindItemCarrier(int idx, int carrier)
+{
+    char buf[BUF_MED];
+    GetEntPropString(carrier, Prop_Data, "m_iName", buf, sizeof(buf));
+    int len = strlen(g_sItemName[idx]);
+    strcopy(g_sItemSuffix[idx], sizeof(g_sItemSuffix[]), buf[len]);
+
+    g_iItemCarrier[idx] = EntIndexToEntRef(carrier);
+    g_iItemSprite[idx]  = SpawnItemOrb(carrier);
+    g_flItemUseNext[idx] = 0.0;
+}
+
+// A point_template spawned its entities: give every templated item still without a carrier its new one
+public void Output_TemplateSpawned(const char[] output, int caller, int activator, float delay)
+{
+    for (int i = 0; i < g_iItemCount; i++)
+    {
+        if (!g_bItemTemplated[i] || g_iItemOwner[i] != 0)
+        {
+            continue;
+        }
+        int old = EntRefToEntIndex(g_iItemCarrier[i]);
+        if (old != INVALID_ENT_REFERENCE && IsValidEntity(old))
+        {
+            continue;
+        }
+
+        int carrier = FindItemCarrier(i);
+        if (carrier == -1)
+        {
+            continue;
+        }
+        int oldSprite = EntRefToEntIndex(g_iItemSprite[i]);
+        if (oldSprite != INVALID_ENT_REFERENCE && oldSprite > MaxClients && IsValidEntity(oldSprite))
+        {
+            AcceptEntityInput(oldSprite, "Kill");
+        }
+        g_flItemPickupAt[i] = 0.0;
+        g_iItemLastDropper[i] = 0;
+        BindItemCarrier(i, carrier);
+        LogMessage("[Redline ZE Items] Templated item '%s' spawned (carrier '%s%s').", g_sItemName[i], g_sItemName[i], g_sItemSuffix[i]);
+    }
+}
+
 public Action Timer_ResolveItems(Handle timer)
 {
     ResolveItems();
@@ -238,13 +343,14 @@ void ResolveItems()
         g_iItemLastDropper[i] = 0;
         g_iItemCarrier[i] = INVALID_ENT_REFERENCE;
         g_iItemSprite[i]  = INVALID_ENT_REFERENCE;
+        g_sItemSuffix[i][0] = '\0';
 
-        int carrier = FindEntByName("prop_dynamic", g_sItemName[i]);
+        int carrier = FindItemCarrier(i);
         if (carrier == -1)
         {
             if (g_bItemTemplated[i])
             {
-                LogMessage("[Redline ZE Items] '%s' is spawned by a point_template; templated items are not supported yet.", g_sItemName[i]);
+                LogMessage("[Redline ZE Items] '%s' is spawned by a point_template; waiting for the map to spawn it.", g_sItemName[i]);
             }
             continue;
         }
@@ -257,9 +363,7 @@ void ResolveItems()
             AcceptEntityInput(carrier, "ClearParent");
         }
 
-        g_iItemCarrier[i] = EntIndexToEntRef(carrier);
-        g_iItemSprite[i]  = SpawnItemOrb(carrier);
-        g_flItemUseNext[i] = 0.0;
+        BindItemCarrier(i, carrier);
         resolved++;
     }
 
@@ -669,7 +773,7 @@ void UseItem(int client)
             continue;
         }
 
-        int button = FindButtonByName(parts[i]);
+        int button = FindItemButton(idx, parts[i]);
         if (button == -1)
         {
             continue;

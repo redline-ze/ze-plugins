@@ -351,12 +351,20 @@ public Action Timer_ScanLadderBrushes(Handle timer)
 // !stuck - free players trapped in props / glitched into walls
 // ========================================================================
 
+// World geometry (entity 0) counts too: it used to be skipped, so being stuck in a wall wasn't seen,
+// a floor made of world didn't count as ground, and a path through a wall looked clear.
 public bool TraceFilter_StuckCheck(int entity, int contentsMask, any data)
 {
-    return entity > MaxClients && entity != data;
+    return entity == 0 || (entity > MaxClients && entity != data);
 }
 
 bool IsHullBlocked(int client, const float pos[VEC3_LEN])
+{
+    return GetHullBlocker(client, pos) != -1;
+}
+
+// The entity the player's hull overlaps at `pos` (0 = world), or -1 if none
+int GetHullBlocker(int client, const float pos[VEC3_LEN])
 {
     float mins[VEC3_LEN];
     float maxs[VEC3_LEN];
@@ -364,9 +372,40 @@ bool IsHullBlocked(int client, const float pos[VEC3_LEN])
     GetEntPropVector(client, Prop_Send, "m_vecMaxs", maxs);
 
     Handle tr = TR_TraceHullFilterEx(pos, pos, mins, maxs, MASK_PLAYERSOLID, TraceFilter_StuckCheck, client);
-    bool blocked = TR_DidHit(tr);
+    int blocker = TR_DidHit(tr) ? TR_GetEntityIndex(tr) : -1;
     delete tr;
-    return blocked;
+    return blocker;
+}
+
+int g_iStuckIgnore = -1;
+
+public bool TraceFilter_StuckLine(int entity, int contentsMask, any data)
+{
+    return entity != g_iStuckIgnore && (entity == 0 || (entity > MaxClients && entity != data));
+}
+
+// Going back to the last safe spot must not cross anything but what the player is stuck in: if a door
+// closed (or a wall stands) between them and that spot, they stay on their own side.
+bool CanReturnToSafeSpot(int client, const float pos[VEC3_LEN], const float safe[VEC3_LEN], int stuckIn)
+{
+    if (stuckIn == 0)
+    {
+        return true; // glitched into world geometry: a line from inside it tells nothing, trust the recent spot
+    }
+
+    float from[VEC3_LEN];
+    float to[VEC3_LEN];
+    from = pos;
+    to = safe;
+    from[AXIS_Z] += 24.0;
+    to[AXIS_Z] += 24.0;
+
+    g_iStuckIgnore = (stuckIn > 0) ? stuckIn : -1;
+    Handle tr = TR_TraceRayFilterEx(from, to, MASK_PLAYERSOLID, RayType_EndPoint, TraceFilter_StuckLine, client);
+    bool clear = !TR_DidHit(tr);
+    delete tr;
+    g_iStuckIgnore = -1;
+    return clear;
 }
 
 bool HasGroundBelow(int client, const float pos[VEC3_LEN])
@@ -470,7 +509,8 @@ public Action Command_Stuck(int client, int args)
 
     float pos[VEC3_LEN];
     GetClientAbsOrigin(client, pos);
-    if (!IsHullBlocked(client, pos))
+    int stuckIn = GetHullBlocker(client, pos);
+    if (stuckIn == -1)
     {
         PrintToChat(client, "%s \x07EBEBEBYou don't appear to be stuck. Try moving first, then use \x07FFD700!stuck\x07EBEBEB again.", RLZE_CHAT_TAG);
         return Plugin_Handled;
@@ -482,7 +522,8 @@ public Action Command_Stuck(int client, int args)
     bool safeUsable = g_bHasSafePos[client]
         && (now - g_flSafePosTime[client]) <= STUCK_SAFEPOS_MAX_AGE
         && GetVectorDistance(pos, g_vLastSafePos[client]) <= STUCK_SAFEPOS_MAX_DIST
-        && !IsHullBlocked(client, g_vLastSafePos[client]);
+        && !IsHullBlocked(client, g_vLastSafePos[client])
+        && CanReturnToSafeSpot(client, pos, g_vLastSafePos[client], stuckIn);
 
     float dest[VEC3_LEN];
     bool found = false;

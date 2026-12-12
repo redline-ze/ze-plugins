@@ -970,7 +970,10 @@ def collect_entity_assets(entities: list[KVList]) -> tuple[set[str], set[str], s
             if m.lower().endswith(".mdl"):
                 models.add(norm_asset_path(m))
             elif m.lower().endswith((".vmt", ".spr")):
+                # env_sprite "sprites/glow01.spr" is drawn with materials/sprites/glow01.vmt
                 p = norm_asset_path(m)
+                if p.endswith(".spr"):
+                    p = p[:-4] + ".vmt"
                 mats.add(p if p.startswith("materials/") else f"materials/{p}")
         for k, v in ent:
             kl = k.lower()

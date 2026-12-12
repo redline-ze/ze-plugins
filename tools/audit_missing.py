@@ -10,14 +10,45 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import css2tf2_porter as P
-import vpk
+
+SKY_SIDES = ("up", "dn", "lf", "rt", "ft", "bk")
 
 
 def norm(p):
     return P.norm_asset_path(p)
 
 
+def sky_face_pairs(ents):
+    """(ldr, hdr) material pair for each skybox face. The engine needs one of each pair, not both."""
+    pairs = []
+    for e in ents:
+        if P.get_kv(e, "classname").lower() in ("env_sky", "worldspawn"):
+            sky = P.get_kv(e, "skyname")
+            if sky:
+                for side in SKY_SIDES:
+                    pairs.append((norm(f"materials/skybox/{sky}{side}.vmt"), norm(f"materials/skybox/{sky}_hdr{side}.vmt")))
+    return pairs
+
+
+def missing_materials(mats, have, sky_pairs):
+    """Materials no source provides. A skybox face counts as missing only if neither its LDR nor HDR
+    material exists (reported under the LDR name)."""
+    sky_paths = {p for pair in sky_pairs for p in pair}
+    out = []
+    for m in sorted(mats):
+        m = norm(m)
+        if not m.endswith(".vmt"):
+            m += ".vmt"
+        if m not in sky_paths and not have(m):
+            out.append(m)
+    for ldr, hdr in sorted(set(sky_pairs)):
+        if not have(ldr) and not have(hdr):
+            out.append(ldr)
+    return out
+
+
 def main():
+    import vpk
     ap = argparse.ArgumentParser()
     ap.add_argument("bsp", type=Path)
     ap.add_argument("--tf2", type=Path, required=True, help="tf2server root (contains tf/ and hl2/)")
@@ -50,12 +81,8 @@ def main():
     models = set(bsp.extract_sprp_models()) | ent_models
 
     miss = {"materials": [], "models": []}
-    for m in sorted(mats):
-        m = norm(m)
-        if not m.endswith(".vmt"):
-            m += ".vmt"
-        if not have(m):
-            miss["materials"].append((m, m in css))
+    for m in missing_materials(mats, have, sky_face_pairs(ents)):
+        miss["materials"].append((m, m in css))
     for m in sorted(models):
         if not have(m):
             miss["models"].append((m, norm(m) in css))

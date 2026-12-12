@@ -17,6 +17,9 @@ SCRIPTING = REPO / "addons/sourcemod/scripting"
 CSV_KEYS = {"ignore_buttons", "boss_counters", "boss_breakables"}
 INT_KEYS = {"stage_autowin": {-1, 0, 1}, "human_only_buttons": {-1, 0, 1}}
 BLOCK_KEYS = {"convars", "items"}
+CLASS_LIST_KEYS = {"extra_button_classes"}  # comma-separated entity classnames (not targetnames)
+DEFAULT_BUTTON_CLASSES = {"func_button", "func_rot_button"}
+FLOAT_KEYS = {"hurt_scale"}                 # must be a number above 0
 ITEM_KEYS = {"display", "type", "buttons", "pickup_relay", "templated", "cooldown"}
 ITEM_REQUIRED = {"type", "pickup_relay", "templated"}
 CSV_MAX = 1023                     # PROFILE_CSV_LEN 1024 in rlze_mapbridge.sp, minus the NUL
@@ -149,6 +152,20 @@ def check(path: Path, known_cvars: dict, bsp_names: set[str] | None):
             if k == "ignore_buttons":
                 ignore |= set(names)
             entity_refs += [(n, line, key) for n in names]
+        elif k in CLASS_LIST_KEYS:
+            if not isinstance(val, str):
+                E(line, f"'{key}' must be a comma-separated string, not a block")
+                continue
+            if len(val) > CSV_MAX:
+                E(line, f"'{key}' is {len(val)} chars; the plugin silently cuts it at {CSV_MAX}")
+            for cls in csv(val):
+                if not re.fullmatch(r"[a-z_][a-z0-9_]*", cls):
+                    E(line, f"'{key}': '{cls}' is not a valid entity classname")
+                elif cls in DEFAULT_BUTTON_CLASSES:
+                    W(line, f"'{key}': '{cls}' is always scanned, no need to list it")
+        elif k in FLOAT_KEYS:
+            if not isinstance(val, str) or not re.fullmatch(r"\d+(\.\d+)?|\.\d+", val) or float(val) <= 0:
+                E(line, f"'{key}' must be a number above 0, got {val!r}")
         elif k in INT_KEYS:
             if not isinstance(val, str) or not re.fullmatch(r"-?\d+", val) or int(val) not in INT_KEYS[k]:
                 E(line, f"'{key}' must be one of {sorted(INT_KEYS[k])}, got {val!r}")

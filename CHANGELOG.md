@@ -21,6 +21,8 @@ Release notes for Redline ZE. The newest release is also summarised in the [READ
   * **`!nomlist` / `!noms` (`rlze_votes`):** Shows the maps nominated for the next map vote and who nominated them. Nominations are capped at 4 maps, one per player (`sm_rlze_max_nominations`, sets mapchooser's `sm_mapvote_include`; `0` leaves mapchooser alone).
 * **Ported-map audit fixes:**
   * **Templated items (`rlze_items`):** Items a map spawns from a `point_template` (`templated 1` in the profile) can now be picked up. The template removes them at map start, so the plugin now waits for the template's `OnEntitySpawned` and finds the new carrier by name, or by name plus the `&0001` suffix a template adds when it renames what it spawns; the item's buttons are found with the same suffix. Items that are not templated work as before.
+  * **New map profile keys (`rlze_mapbridge`):** `extra_button_classes` lists more button classnames (such as `momentary_rot_button`) that glow and are pressed by hitting them; `hurt_scale` multiplies `trigger_hurt` damage to players on one map. Both default to the old behaviour (no extra classes, `1.0`), and no shipped profile sets them yet. `validate_profiles.py` checks both.
+  * **Edict cap is no longer silent (`rlze_mapbridge`):** When a button or breakable sits above the 2048-edict state arrays, the server log says so once per round instead of the button silently never glowing or registering.
 
 ## v1.3.9
 

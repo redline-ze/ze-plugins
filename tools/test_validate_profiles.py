@@ -62,5 +62,33 @@ class ParserTests(unittest.TestCase):
             vp.parse_kv('"MapProfile" { "a" ')
 
 
+
+class NewProfileKeyTests(unittest.TestCase):
+    def check(self, body):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "ze_test_tf2.cfg"
+            f.write_text('// hand-written\n"MapProfile"\n{\n' + body + '\n}\n', encoding="utf-8")
+            return vp.check(f, {}, None)
+
+    def test_defaults_need_no_keys(self):
+        self.assertEqual(self.check(""), ([], []))
+
+    def test_extra_button_classes(self):
+        self.assertEqual(self.check('"extra_button_classes" "momentary_rot_button, func_door"'), ([], []))
+        errs, _ = self.check('"extra_button_classes" "momentary rot button"')
+        self.assertTrue(any("not a valid entity classname" in e for e in errs))
+        errs, warns = self.check('"extra_button_classes" "func_button"')
+        self.assertEqual(errs, [])
+        self.assertTrue(any("always scanned" in w for w in warns))
+
+    def test_hurt_scale(self):
+        for good in ("1.0", "3", "0.5", ".25"):
+            self.assertEqual(self.check(f'"hurt_scale" "{good}"')[0], [], good)
+        for bad in ("0", "0.0", "-2", "abc", ""):
+            errs, _ = self.check(f'"hurt_scale" "{bad}"')
+            self.assertTrue(any("number above 0" in e for e in errs), bad)
+
+
 if __name__ == "__main__":
     unittest.main()

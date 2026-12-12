@@ -62,6 +62,9 @@ Handle g_hStageWinTimer;
 ArrayList g_hProfileIgnoreButtons;
 ArrayList g_hProfileBossCounters;
 ArrayList g_hProfileBossBreakables;
+ArrayList g_hProfileExtraButtonClasses;   // profile "extra_button_classes": more button-like classnames
+float     g_flProfileHurtScale = 1.0;     // profile "hurt_scale": trigger_hurt damage multiplier
+bool      g_bEdictCapLogged;              // R4: logged this round that an entity above the cap was skipped
 ArrayList g_hProfileCvarNames;
 ArrayList g_hProfileCvarValues;
 ArrayList g_hRestorableCvarNames;
@@ -121,6 +124,7 @@ public void OnPluginStart()
     g_hProfileIgnoreButtons  = new ArrayList(ByteCountToCells(BUF_MED));
     g_hProfileBossCounters   = new ArrayList(ByteCountToCells(BUF_MED));
     g_hProfileBossBreakables = new ArrayList(ByteCountToCells(BUF_MED));
+    g_hProfileExtraButtonClasses = new ArrayList(ByteCountToCells(BUF_MED));
     g_hProfileCvarNames      = new ArrayList(ByteCountToCells(BUF_MED));
     g_hProfileCvarValues     = new ArrayList(ByteCountToCells(BUF_MED));
     g_hRestorableCvarNames   = new ArrayList(ByteCountToCells(BUF_MED));
@@ -166,6 +170,14 @@ public void OnPluginStart()
     HookEvent("player_death", Event_PlayerDeath);
 
     LoadCurrentMapProfile();
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (IsClientInGame(i))
+        {
+            OnClientPutInServer(i);
+        }
+    }
 
     CreateTimer(1.0, Timer_TickHudCountdowns, _, TIMER_REPEAT);
     CreateTimer(0.2, Timer_SetupMapEntities, _, TIMER_FLAG_NO_MAPCHANGE);
@@ -254,12 +266,14 @@ void ResetMapProfileDefaults()
     g_hProfileIgnoreButtons.Clear();
     g_hProfileBossCounters.Clear();
     g_hProfileBossBreakables.Clear();
+    g_hProfileExtraButtonClasses.Clear();
     g_hProfileCvarNames.Clear();
     g_hProfileCvarValues.Clear();
 
     g_iProfileHumanOnlyButtons = -1;
     g_iProfileStageAutoWin     = -1;
     g_iActiveBossCounterHp     = 0;
+    g_flProfileHurtScale       = 1.0;
 
     // Built-in sensible admin/stage switch defaults
     g_hProfileIgnoreButtons.PushString("s1_button");
@@ -315,6 +329,19 @@ void LoadCurrentMapProfile()
 
     g_iProfileHumanOnlyButtons = kv.GetNum("human_only_buttons", -1);
     g_iProfileStageAutoWin     = kv.GetNum("stage_autowin", -1);
+
+    kv.GetString("extra_button_classes", csvBuf, sizeof(csvBuf), "");
+    if (csvBuf[AXIS_X] != '\0')
+    {
+        AppendCsvIntoLowerList(csvBuf, g_hProfileExtraButtonClasses);
+    }
+
+    g_flProfileHurtScale = kv.GetFloat("hurt_scale", 1.0);
+    if (g_flProfileHurtScale <= 0.0)
+    {
+        LogError("[Redline ZE] MapProfile '%s': hurt_scale must be above 0, got %.2f; using 1.0.", mapName, g_flProfileHurtScale);
+        g_flProfileHurtScale = 1.0;
+    }
 
     if (kv.JumpToKey("convars", false))
     {
@@ -1005,6 +1032,50 @@ void CleanupAllFlashlights()
 }
 
 // ========================================================================
+// Profile hurt_scale: CS:S trigger_hurts are tuned for 100 HP players
+// ========================================================================
+
+public void OnClientPutInServer(int client)
+{
+    SDKHook(client, SDKHook_OnTakeDamage, OnClientTakeDamage_HurtScale);
+}
+
+public Action OnClientTakeDamage_HurtScale(int victim, int &attacker, int &inflictor, float &damage, int &damagetype)
+{
+    if (g_flProfileHurtScale == 1.0 || inflictor <= MaxClients || !IsValidEntity(inflictor) || !IsRedlineEnabled())
+    {
+        return Plugin_Continue;
+    }
+
+    char cls[BUF_SMALL];
+    GetEntityClassname(inflictor, cls, sizeof(cls));
+    if (!StrEqual(cls, "trigger_hurt", false))
+    {
+        return Plugin_Continue;
+    }
+
+    damage *= g_flProfileHurtScale;
+    return Plugin_Changed;
+}
+
+// R4: the per-edict arrays stop at MAX_EDICT_LIMIT. Say so once per round instead of failing silently.
+void LogEntityAboveEdictCap(int ent, const char[] what)
+{
+    if (g_bEdictCapLogged)
+    {
+        return;
+    }
+    g_bEdictCapLogged = true;
+
+    char cls[BUF_MED];
+    char name[BUF_MED];
+    GetEntityClassname(ent, cls, sizeof(cls));
+    GetEntPropString(ent, Prop_Data, "m_iName", name, sizeof(name));
+    LogMessage("[Redline ZE] Entity %d (%s '%s') is above the %d edict cap: its %s is skipped (logged once per round).",
+        ent, cls, name, MAX_EDICT_LIMIT, what);
+}
+
+// ========================================================================
 // Map buttons: pressed by a melee swing or a shot fired within melee range (Otakutf style).
 // E (MEDIC!) no longer presses map buttons, so it is free for held items in rlze_items.
 // ========================================================================
@@ -1109,6 +1180,13 @@ int FindAimedButton(int client)
     {
         btn = FindAimedButtonOfClass(client, "func_rot_button");
     }
+
+    char cls[BUF_MED];
+    for (int i = 0; btn == -1 && i < g_hProfileExtraButtonClasses.Length; i++)
+    {
+        g_hProfileExtraButtonClasses.GetString(i, cls, sizeof(cls));
+        btn = FindAimedButtonOfClass(client, cls);
+    }
     return btn;
 }
 
@@ -1136,7 +1214,7 @@ int FindAimedButtonOfClass(int client, const char[] classname)
         {
             continue;
         }
-        if (ent < MAX_EDICT_LIMIT && g_bButtonPressedOnce[ent])
+        if (ent < MAX_EDICT_LIMIT && g_bButtonPressedOnce[ent] && HasEntProp(ent, Prop_Data, "m_flWait"))
         {
             float waitVal = GetEntPropFloat(ent, Prop_Data, "m_flWait");
             if (waitVal < 0.0)
@@ -1144,8 +1222,13 @@ int FindAimedButtonOfClass(int client, const char[] classname)
                 continue;
             }
         }
+        else if (ent >= MAX_EDICT_LIMIT)
+        {
+            LogEntityAboveEdictCap(ent, "one-shot button check");
+        }
 
-        int spawnFlags = GetEntProp(ent, Prop_Data, "m_spawnflags");
+        // Profile extra_button_classes may name a class without button spawnflags
+        int spawnFlags = HasEntProp(ent, Prop_Data, "m_spawnflags") ? GetEntProp(ent, Prop_Data, "m_spawnflags") : 0;
         if ((spawnFlags & (SF_BUTTON_USE_ACTIVATES | SF_BUTTON_TOUCH_ACTIVATES)) == 0 &&
             (spawnFlags & SF_BUTTON_DAMAGE_ACTIVATES) != 0)
         {
@@ -1540,6 +1623,7 @@ public Action Timer_SetupMapEntities(Handle timer)
     }
 
     CleanupButtonSprites();
+    g_bEdictCapLogged = false;
 
     for (int i = 0; i < MAX_EDICT_LIMIT; i++)
     {
@@ -1549,6 +1633,13 @@ public Action Timer_SetupMapEntities(Handle timer)
 
     SetupMapButtons("func_button");
     SetupMapButtons("func_rot_button");
+
+    char extraClass[BUF_MED];
+    for (int i = 0; i < g_hProfileExtraButtonClasses.Length; i++)
+    {
+        g_hProfileExtraButtonClasses.GetString(i, extraClass, sizeof(extraClass));
+        SetupMapButtons(extraClass);
+    }
 
     SetupMapBreakables("func_breakable");
     SetupMapBreakables("func_physbox");
@@ -1588,6 +1679,10 @@ void SetupMapButtons(const char[] classname)
         if (ent > 0 && ent < MAX_EDICT_LIMIT)
         {
             g_iButtonSpriteRef[ent] = SpawnButtonGlowSprite(ent, "60 255 90");
+        }
+        else if (ent >= MAX_EDICT_LIMIT)
+        {
+            LogEntityAboveEdictCap(ent, "button glow");
         }
     }
 }
@@ -1663,6 +1758,10 @@ void SetupMapBreakables(const char[] classname)
                 && !IsEntityNameInProfileList(ent, g_hProfileBossBreakables))
             {
                 g_iButtonSpriteRef[ent] = SpawnButtonGlowSprite(ent, "255 215 40", 0.7);
+            }
+            else if (ent >= MAX_EDICT_LIMIT && hp < DUMMY_BOSS_HP_THRESHOLD)
+            {
+                LogEntityAboveEdictCap(ent, "breakable glow");
             }
         }
     }
@@ -1767,6 +1866,10 @@ public void OnMapButtonPressed(const char[] output, int caller, int activator, f
     if (caller < MAX_EDICT_LIMIT)
     {
         g_bButtonPressedOnce[caller] = true;
+    }
+    else
+    {
+        LogEntityAboveEdictCap(caller, "button state");
     }
 
     if (g_cvGlowEntities.BoolValue && !IsIgnoredAdminButton(caller))

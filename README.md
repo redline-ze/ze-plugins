@@ -226,6 +226,8 @@ The filename must match the map's canonical name (without `.bsp`). Each file use
     "boss_breakables"     "st2_boss"
     "human_only_buttons"  "1"
     "stage_autowin"       "1"
+    "extra_button_classes" "momentary_rot_button"
+    "hurt_scale"          "3.0"
 
     "convars"
     {
@@ -235,7 +237,7 @@ The filename must match the map's canonical name (without `.bsp`). Each file use
 }
 ```
 
-`ignore_buttons` is a comma-separated list of targetnames excluded from Redline's glow and manual switch activation. `boss_counters` identifies named `math_counter` entities whose `OutValue` output supplies boss HP; `boss_breakables` identifies shootable breakables that should display that boss counter. `human_only_buttons` overrides `sm_rlze_zombie_buttons` for one map: `1` = Survivors only, `0` = Zombies can press buttons too; omit it to use the ConVar (both teams by default). `stage_autowin` can force the fallback on (`1`) or off (`0`); omit it to use the global `sm_rlze_stage_autowin` ConVar. Values inside `convars` are applied only for the current map and restored to their pre-profile values at map end. The infection setup ConVar is named `sm_rlze_setup_time` in the core plugin.
+`ignore_buttons` is a comma-separated list of targetnames excluded from Redline's glow and manual switch activation. `boss_counters` identifies named `math_counter` entities whose `OutValue` output supplies boss HP; `boss_breakables` identifies shootable breakables that should display that boss counter. `human_only_buttons` overrides `sm_rlze_zombie_buttons` for one map: `1` = Survivors only, `0` = Zombies can press buttons too; omit it to use the ConVar (both teams by default). `stage_autowin` can force the fallback on (`1`) or off (`0`); omit it to use the global `sm_rlze_stage_autowin` ConVar. `extra_button_classes` is a comma-separated list of more classnames (for example `momentary_rot_button`) that glow and are pressed by hitting them, like `func_button` and `func_rot_button`; omit it for just those two. `hurt_scale` multiplies the damage every `trigger_hurt` deals to players on this map (CS:S lasers and spikes are tuned for 100 HP players, not 300 HP Heavies or 9000 HP Zombies); omit it or use `1.0` for the map's own damage. Values inside `convars` are applied only for the current map and restored to their pre-profile values at map end. The infection setup ConVar is named `sm_rlze_setup_time` in the core plugin.
 
 After editing the active map's profile, a config admin can run `sm_rlze_reloadprofile` to reload it without changing maps. The repository ships profiles for 22 ported maps in `addons/sourcemod/configs/redline_ze/maps/`.
 

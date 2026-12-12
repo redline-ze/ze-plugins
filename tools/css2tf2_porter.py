@@ -1022,24 +1022,33 @@ def rename_map_keyed_files(existing: dict[str, bytes], src_map: str, dst_map: st
     """The engine finds some pak files by the *current* map name, which is the ported <map>_tf2 name:
     maps/<map>_particles.txt, scripts/soundscapes_<map>.txt and the cubemaps in materials/maps/<map>/.
     Rename the first two. Copy the cubemap VTFs: the BSP's texdata and the patched VMTs' $envmap still
-    point at the old folder, so the originals must stay."""
-    src, dst = src_map.lower(), dst_map.lower()
-    if not src or not dst or src == dst:
-        return
-    for old, new in ((f"maps/{src}_particles.txt", f"maps/{dst}_particles.txt"),
-                     (f"scripts/soundscapes_{src}.txt", f"scripts/soundscapes_{dst}.txt")):
-        if old in existing:
-            data = existing.pop(old)
-            if new not in existing:
-                existing[new] = data
-                report.renamed_map_files += 1
-    old_dir, new_dir = f"materials/maps/{src}/", f"materials/maps/{dst}/"
+    point at the old folder, so the originals must stay. The old name is the input file name, or the
+    name the map was compiled as (its materials/maps/<name>/ folder), which can differ (ze_nuke_v2 was
+    compiled as ze_nuke_v1_2_2)."""
+    dst = dst_map.lower()
+    srcs = [src_map.lower()] if src_map else []
     for p in sorted(existing):
-        if p.startswith(old_dir) and CUBEMAP_FILE_RE.fullmatch(p[len(old_dir):]):
-            new = new_dir + p[len(old_dir):]
-            if new not in existing:
-                existing[new] = existing[p]
+        parts = p.split("/")
+        if len(parts) >= 4 and parts[0] == "materials" and parts[1] == "maps" and parts[2] not in srcs:
+            srcs.append(parts[2])
+    srcs = [s for s in srcs if s and s != dst]
+    if not dst or not srcs:
+        return
+    for src in srcs:
+        for old, new in ((f"maps/{src}_particles.txt", f"maps/{dst}_particles.txt"),
+                         (f"scripts/soundscapes_{src}.txt", f"scripts/soundscapes_{dst}.txt")):
+            if old in existing and new not in existing:
+                existing[new] = existing.pop(old)
                 report.renamed_map_files += 1
+    new_dir = f"materials/maps/{dst}/"
+    for src in srcs:
+        old_dir = f"materials/maps/{src}/"
+        for p in sorted(existing):
+            if p.startswith(old_dir) and CUBEMAP_FILE_RE.fullmatch(p[len(old_dir):]):
+                new = new_dir + p[len(old_dir):]
+                if new not in existing:
+                    existing[new] = existing[p]
+                    report.renamed_map_files += 1
 
 
 def pack_missing_assets(

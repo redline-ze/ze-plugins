@@ -123,16 +123,31 @@ class MapNameKeyedPakTests(unittest.TestCase):
         self.assertEqual(set(got), {"maps/ze_x_particles.txt"})
         self.assertEqual(report.renamed_map_files, 0)
 
-    def test_other_maps_files_untouched(self):
-        got, _ = self.run_rename({"maps/ze_other_particles.txt": b"p",
-                                  "materials/maps/ze_other/c1_2_3.vtf": b"c"})
-        self.assertEqual(set(got), {"maps/ze_other_particles.txt", "materials/maps/ze_other/c1_2_3.vtf"})
+    def test_unrelated_names_untouched(self):
+        # Neither the file name nor a materials/maps/ folder: a leftover the map never loaded in CS:S either
+        got, report = self.run_rename({"maps/ze_x_v0fix_particles.txt": b"p",
+                                       "scripts/soundscapes_manifest.txt": b"m"})
+        self.assertEqual(set(got), {"maps/ze_x_v0fix_particles.txt", "scripts/soundscapes_manifest.txt"})
+        self.assertEqual(report.renamed_map_files, 0)
 
     def test_existing_target_is_not_overwritten(self):
         got, report = self.run_rename({"maps/ze_x_v1_particles.txt": b"old",
                                        "maps/ze_x_v1_tf2_particles.txt": b"new"})
         self.assertEqual(got["maps/ze_x_v1_tf2_particles.txt"], b"new")
-        self.assertNotIn("maps/ze_x_v1_particles.txt", got)
+        self.assertEqual(got["maps/ze_x_v1_particles.txt"], b"old")
+        self.assertEqual(report.renamed_map_files, 0)
+
+    def test_compile_name_differs_from_file_name(self):
+        # ze_nuke_v2.bsp was compiled as ze_nuke_v1_2_2: its cubemaps live under that name
+        got, report = self.run_rename({
+            "materials/maps/ze_nuke_v1_2_2/c1_2_3.vtf": b"c",
+            "materials/maps/ze_nuke_v1_2_2/brick/wall_1_2_3.vmt": b"v",
+            "maps/ze_nuke_v1_2_2_particles.txt": b"p",
+        }, "ze_nuke_v2", "ze_nuke_v2_tf2")
+        self.assertEqual(got["materials/maps/ze_nuke_v2_tf2/c1_2_3.vtf"], b"c")
+        self.assertIn("materials/maps/ze_nuke_v1_2_2/c1_2_3.vtf", got)
+        self.assertEqual(got["maps/ze_nuke_v2_tf2_particles.txt"], b"p")
+        self.assertEqual(report.renamed_map_files, 2)
 
 
 if __name__ == "__main__":

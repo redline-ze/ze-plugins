@@ -49,8 +49,16 @@ VMT_TEX_KEYS = {
     "$basetexture", "$basetexture2", "$bumpmap", "$bumpmap2",
     "$normalmap", "$envmapmask", "$detail", "$blendmodulatetexture",
     "$lightwarptexture", "$phongexponenttexture", "$refracttinttexture",
+    "$envmap", "$selfillummask", "$dudvmap",
+    "$crackmaterial", "$bottommaterial", "$underwateroverlay",
     "include",
 }
+# Keys of VMT_TEX_KEYS whose value is another material (.vmt), not a texture (.vtf)
+VMT_MATERIAL_KEYS = {"include", "$crackmaterial", "$bottommaterial", "$underwateroverlay"}
+# Values that name an engine-made texture, never a file
+VMT_NONFILE_VALUES = ("env_cubemap", "_rt_")
+# One VMT token: // comment, "quoted string", { or }, or a bare word
+VMT_TOKEN_RE = re.compile(r'//[^\n]*|"([^"]*)"|([{}])|([^\s{}"]+)')
 
 SOUND_PREFIX_CHARS = "*#@><^)(~$!?"
 
@@ -296,6 +304,7 @@ class PortReport:
     packed_files: int = 0
     hdr_cubemap_aliases: int = 0
     unshadowed_files: int = 0
+    renamed_map_files: int = 0
     servercmd_kept: int = 0
     servercmd_translated: int = 0
     servercmd_inert: int = 0
@@ -832,19 +841,57 @@ def parse_mdl_materials(mdl_bytes: bytes) -> list[str]:
     return candidates
 
 
+def tokenize_vmt(text: str) -> list[str]:
+    """Split VMT text into strings, '{' and '}'. Quoted and bare words both become strings (quotes
+    dropped); // comments and platform conditionals such as [$WIN32] are skipped."""
+    tokens: list[str] = []
+    for m in VMT_TOKEN_RE.finditer(text):
+        if m.group(1) is not None:
+            tokens.append(m.group(1))
+        elif m.group(2):
+            tokens.append(m.group(2))
+        elif m.group(3):
+            word = m.group(3)
+            if word.startswith("[") and word.endswith("]"):
+                continue
+            tokens.append(word)
+    return tokens
+
+
+def parse_vmt_pairs(vmt_bytes: bytes) -> list[tuple[str, str]]:
+    """Every key/value pair of a VMT, from any nesting depth (patch replace/insert blocks, shader
+    fallback blocks, proxies). Keys are lower-cased. Tolerates sloppy VMTs instead of raising."""
+    pairs: list[tuple[str, str]] = []
+    pending: str | None = None
+    for tok in tokenize_vmt(vmt_bytes.decode("latin1", errors="ignore")):
+        if tok in ("{", "}"):
+            pending = None        # a '{' opens the block named by the pending key; '}' closes one
+        elif pending is None:
+            pending = tok
+        else:
+            pairs.append((pending.lower(), tok))
+            pending = None
+    return pairs
+
+
 def parse_vmt_dependencies(vmt_bytes: bytes) -> set[str]:
-    text = re.sub(r"//.*", "", vmt_bytes.decode("latin1", errors="ignore"))
     deps: set[str] = set()
-    for m in re.finditer(r'"?(\$?[a-zA-Z0-9_]+)"?\s+"([^"]+)"', text):
-        key, val = m.group(1).lower(), norm_asset_path(m.group(2))
-        if key in VMT_TEX_KEYS and val and val != "env_cubemap":
-            if key == "include":
-                deps.add(val if val.endswith(".vmt") else f"{val}.vmt")
-            else:
-                p = val if val.startswith("materials/") else f"materials/{val}"
-                if not p.endswith(".vtf"):
-                    p += ".vtf"
-                deps.add(p)
+    for key, raw in parse_vmt_pairs(vmt_bytes):
+        if key not in VMT_TEX_KEYS:
+            continue
+        val = norm_asset_path(raw)
+        if not val or val.startswith(VMT_NONFILE_VALUES):
+            continue
+        if key == "include":
+            deps.add(val if val.endswith(".vmt") else f"{val}.vmt")
+        elif key in VMT_MATERIAL_KEYS:
+            p = val if val.startswith("materials/") else f"materials/{val}"
+            deps.add(p if p.endswith(".vmt") else f"{p}.vmt")
+        else:
+            p = val if val.startswith("materials/") else f"materials/{val}"
+            if not p.endswith(".vtf"):
+                p += ".vtf"
+            deps.add(p)
     return deps
 
 
@@ -965,6 +1012,33 @@ def collect_entity_assets(entities: list[KVList]) -> tuple[set[str], set[str], s
     return models, mats, sounds
 
 
+CUBEMAP_FILE_RE = re.compile(r"(c-?\d+_-?\d+_-?\d+|cubemapdefault)(\.hdr)?\.vtf")
+
+
+def rename_map_keyed_files(existing: dict[str, bytes], src_map: str, dst_map: str, report: PortReport) -> None:
+    """The engine finds some pak files by the *current* map name, which is the ported <map>_tf2 name:
+    maps/<map>_particles.txt, scripts/soundscapes_<map>.txt and the cubemaps in materials/maps/<map>/.
+    Rename the first two. Copy the cubemap VTFs: the BSP's texdata and the patched VMTs' $envmap still
+    point at the old folder, so the originals must stay."""
+    src, dst = src_map.lower(), dst_map.lower()
+    if not src or not dst or src == dst:
+        return
+    for old, new in ((f"maps/{src}_particles.txt", f"maps/{dst}_particles.txt"),
+                     (f"scripts/soundscapes_{src}.txt", f"scripts/soundscapes_{dst}.txt")):
+        if old in existing:
+            data = existing.pop(old)
+            if new not in existing:
+                existing[new] = data
+                report.renamed_map_files += 1
+    old_dir, new_dir = f"materials/maps/{src}/", f"materials/maps/{dst}/"
+    for p in sorted(existing):
+        if p.startswith(old_dir) and CUBEMAP_FILE_RE.fullmatch(p[len(old_dir):]):
+            new = new_dir + p[len(old_dir):]
+            if new not in existing:
+                existing[new] = existing[p]
+                report.renamed_map_files += 1
+
+
 def pack_missing_assets(
     bsp: BSPFile,
     entities: list[KVList],
@@ -972,6 +1046,8 @@ def pack_missing_assets(
     report: PortReport,
     tf_vpks: VpkSet | None = None,
     hl2_vpks: VpkSet | None = None,
+    src_map: str = "",
+    dst_map: str = "",
 ) -> None:
     existing: dict[str, bytes] = {}
     raw_pak = bsp.lumps[LUMP_PAKFILE].data
@@ -1040,6 +1116,8 @@ def pack_missing_assets(
 
     for snd in ent_sounds:
         ensure_packed(snd)
+
+    rename_map_keyed_files(existing, src_map, dst_map, report)
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as zf:
@@ -1151,7 +1229,8 @@ def main() -> None:
 
     css_source = AssetSource(args.css_assets)
     tf_vpks, hl2_vpks = load_shadow_sources(args.tf2_root)
-    pack_missing_assets(bsp, entities, css_source, report, tf_vpks, hl2_vpks)
+    pack_missing_assets(bsp, entities, css_source, report, tf_vpks, hl2_vpks,
+                        src_map=args.input_bsp.stem, dst_map=out_bsp.stem)
 
     bsp.save(out_bsp)
     cfg_dir = args.cfg_out or out_bsp.parent
@@ -1169,6 +1248,7 @@ def main() -> None:
     print(f"    Stripped CS:S Ents    : {report.stripped_entities}")
     print(f"    Packed CS:S Assets    : {report.packed_files} (+{report.hdr_cubemap_aliases} HDR cubemap aliases)")
     print(f"    HL2 Assets Kept       : {report.unshadowed_files} (TF2 has a different file of the same name)")
+    print(f"    Map-Named Pak Files   : {report.renamed_map_files} renamed/copied to {out_bsp.stem}")
     print(f"    Redline MapProfile    : {cfg_path}")
 
     print(f"    Setup Time Estimate   : {report.estimated_setup_time}s (from: {report.setup_source})")

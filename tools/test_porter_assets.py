@@ -1,0 +1,139 @@
+"""Tests for the porter's asset crawler: the VMT parser and the pak entries renamed to the ported map name.
+
+Run:  python3 -I tools/test_porter_assets.py
+"""
+import importlib.util
+import io
+import sys
+import unittest
+import zipfile
+from pathlib import Path
+
+_spec = importlib.util.spec_from_file_location("css2tf2_porter", Path(__file__).with_name("css2tf2_porter.py"))
+porter = importlib.util.module_from_spec(_spec)
+sys.modules["css2tf2_porter"] = porter
+_spec.loader.exec_module(porter)
+
+deps = porter.parse_vmt_dependencies
+
+
+class VmtDependencyTests(unittest.TestCase):
+    def test_unquoted_value_before_basetexture(self):
+        # Audit repro: the old pair regex swallowed the next key after the unquoted 1
+        vmt = b'"LightmappedGeneric"{"$translucent" 1 "$basetexture" "decals/siteB"}'
+        self.assertEqual(deps(vmt), {"materials/decals/siteb.vtf"})
+
+    def test_multiline_decal_style(self):
+        vmt = b'"LightmappedGeneric"\r\n{\r\n\t"$translucent" 1\r\n\t"$decal" 1\r\n\t"$basetexture" "decals/siteB"\r\n}\r\n'
+        self.assertEqual(deps(vmt), {"materials/decals/siteb.vtf"})
+
+    def test_unquoted_keys_and_values(self):
+        vmt = b"VertexLitGeneric\n{\n$basetexture models/props/crate\n$bumpmap models/props/crate_normal\n$translucent 1\n}\n"
+        self.assertEqual(deps(vmt), {"materials/models/props/crate.vtf", "materials/models/props/crate_normal.vtf"})
+
+    def test_quoted_key_unquoted_value_and_reverse(self):
+        vmt = b'"UnlitGeneric" { "$basetexture" sprites/glow  $detail "detail/noise" }'
+        self.assertEqual(deps(vmt), {"materials/sprites/glow.vtf", "materials/detail/noise.vtf"})
+
+    def test_comments_are_ignored(self):
+        vmt = (b'"LightmappedGeneric"\n{\n// "$basetexture" "commented/out"\n'
+               b'"$basetexture" "real/tex" // trailing comment "$bumpmap" "not/this"\n}\n')
+        self.assertEqual(deps(vmt), {"materials/real/tex.vtf"})
+
+    def test_nested_patch_and_proxy_blocks(self):
+        vmt = (b'"patch"\n{\n"include" "materials/BUILDINGS/GEN23.vmt"\n"replace"\n{\n'
+               b'"$envmap" "maps/ze_x/c1_2_3"\n}\n}\n')
+        self.assertEqual(deps(vmt), {"materials/buildings/gen23.vmt", "materials/maps/ze_x/c1_2_3.vtf"})
+        vmt = (b'"VertexLitGeneric"\n{\n"$basetexture" "a/b"\n"Proxies"\n{\n"AnimatedTexture"\n{\n'
+               b'"animatedtexturevar" "$basetexture"\n}\n}\n"$selfillummask" "a/b_mask"\n}\n')
+        self.assertEqual(deps(vmt), {"materials/a/b.vtf", "materials/a/b_mask.vtf"})
+
+    def test_platform_conditionals_do_not_shift_pairs(self):
+        vmt = b'"LightmappedGeneric" { "$envmap" "env_cubemap" [!$X360] "$basetexture" "c/d" }'
+        self.assertEqual(deps(vmt), {"materials/c/d.vtf"})
+
+    def test_new_texture_keys(self):
+        vmt = (b'"Water"\n{\n"$envmap" "environment maps/pipe"\n"$selfillummask" "x/mask"\n'
+               b'"$dudvmap" "water/dudv"\n}\n')
+        self.assertEqual(deps(vmt), {"materials/environment maps/pipe.vtf", "materials/x/mask.vtf",
+                                     "materials/water/dudv.vtf"})
+
+    def test_material_keys_point_to_vmts(self):
+        vmt = (b'"Water"\n{\n"$bottommaterial" "nature/water_bottom"\n'
+               b'"$underwateroverlay" "effects/water_warp"\n"$crackmaterial" "glass/glasswindowbreak070b.vmt"\n}\n')
+        self.assertEqual(deps(vmt), {"materials/nature/water_bottom.vmt", "materials/effects/water_warp.vmt",
+                                     "materials/glass/glasswindowbreak070b.vmt"})
+
+    def test_engine_textures_are_skipped(self):
+        vmt = b'"Refract" { "$envmap" "env_cubemap" "$basetexture" "_rt_WaterRefraction" "$dudvmap" "dev/water_dudv" }'
+        self.assertEqual(deps(vmt), {"materials/dev/water_dudv.vtf"})
+
+    def test_unknown_keys_and_garbage_are_tolerated(self):
+        self.assertEqual(deps(b""), set())
+        self.assertEqual(deps(b'"LightmappedGeneric" { "$surfaceprop" "metal" "$basetexture" '), set())
+        # Unterminated quote: best effort, the word is still read
+        self.assertEqual(deps(b'"x" { "$basetexture" "un/terminated }'), {"materials/un/terminated.vtf"})
+
+
+def make_pak(files: dict) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as zf:
+        for name, data in files.items():
+            zf.writestr(name, data)
+    return buf.getvalue()
+
+
+class MapNameKeyedPakTests(unittest.TestCase):
+    def run_rename(self, files, src="ze_x_v1", dst="ze_x_v1_tf2"):
+        existing = {porter.norm_asset_path(k): v for k, v in files.items()}
+        report = porter.PortReport()
+        porter.rename_map_keyed_files(existing, src, dst, report)
+        return existing, report
+
+    def test_particles_and_soundscapes_renamed(self):
+        got, report = self.run_rename({
+            "maps/ze_x_v1_particles.txt": b"p",
+            "scripts/soundscapes_ze_x_v1.txt": b"s",
+            "scripts/soundscapes_manifest.txt": b"m",
+        })
+        self.assertEqual(set(got), {"maps/ze_x_v1_tf2_particles.txt", "scripts/soundscapes_ze_x_v1_tf2.txt",
+                                    "scripts/soundscapes_manifest.txt"})
+        self.assertEqual(got["maps/ze_x_v1_tf2_particles.txt"], b"p")
+        self.assertEqual(report.renamed_map_files, 2)
+
+    def test_cubemaps_copied_and_patch_materials_kept(self):
+        got, report = self.run_rename({
+            "materials/maps/ze_x_v1/c1_2_3.vtf": b"c",
+            "materials/maps/ze_x_v1/c1_2_3.hdr.vtf": b"h",
+            "materials/maps/ze_x_v1/cubemapdefault.vtf": b"d",
+            "materials/maps/ze_x_v1/brick/wall_1_2_3.vmt": b"v",
+        })
+        # The originals stay: the BSP's texdata and the patch VMTs' $envmap still name the old folder
+        for old in ("c1_2_3.vtf", "c1_2_3.hdr.vtf", "cubemapdefault.vtf", "brick/wall_1_2_3.vmt"):
+            self.assertIn(f"materials/maps/ze_x_v1/{old}", got)
+        for new in ("c1_2_3.vtf", "c1_2_3.hdr.vtf", "cubemapdefault.vtf"):
+            self.assertIn(f"materials/maps/ze_x_v1_tf2/{new}", got)
+        self.assertNotIn("materials/maps/ze_x_v1_tf2/brick/wall_1_2_3.vmt", got)
+        self.assertEqual(got["materials/maps/ze_x_v1_tf2/c1_2_3.vtf"], b"c")
+        self.assertEqual(report.renamed_map_files, 3)
+
+    def test_same_name_is_a_no_op(self):
+        files = {"maps/ze_x_particles.txt": b"p"}
+        got, report = self.run_rename(files, "ze_x", "ze_x")
+        self.assertEqual(set(got), {"maps/ze_x_particles.txt"})
+        self.assertEqual(report.renamed_map_files, 0)
+
+    def test_other_maps_files_untouched(self):
+        got, _ = self.run_rename({"maps/ze_other_particles.txt": b"p",
+                                  "materials/maps/ze_other/c1_2_3.vtf": b"c"})
+        self.assertEqual(set(got), {"maps/ze_other_particles.txt", "materials/maps/ze_other/c1_2_3.vtf"})
+
+    def test_existing_target_is_not_overwritten(self):
+        got, report = self.run_rename({"maps/ze_x_v1_particles.txt": b"old",
+                                       "maps/ze_x_v1_tf2_particles.txt": b"new"})
+        self.assertEqual(got["maps/ze_x_v1_tf2_particles.txt"], b"new")
+        self.assertNotIn("maps/ze_x_v1_particles.txt", got)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,57 @@
+# ze_paranoid_rezurrection_v12_b2_tf2 — playtest checklist
+
+Only what the static audit cannot prove. Tick in game.
+
+- [ ] Item `Rocket` (ability): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Car` (gun): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Invurn` (ability): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Sprint` (ability): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Teleport` (ability): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Ammo` (gun): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Vorti` (ability): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Gandalf` (ability): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Bed` (ability): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Barnacle` (ability): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Thunder` (ability): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Singularity` (ability): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Slower` (ability): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Annihilator` (ability): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Holy` (ability): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Grenade` (ability): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Heal` (ability): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Freezer` (ability): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Mg42` (ability): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Flame` (ability): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Minigun` (ability): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Jukebox` (gun): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Light` (ability): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Controller` (ability): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Pyramid` (ability): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Extra Grenade` (gun): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Ladder` (ability): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Turtle` (ability): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Builder` (ability): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Vip` (gun): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Jumper` (ability): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Summoner` (ability): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Scary` (ability): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Stopper` (ability): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Jugger` (gun): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Synth` (gun): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Dog` (gun): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Bird` (gun): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Trex` (gun): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Balrog` (gun): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Titan` (gun): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Saw` (gun): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Antlion` (gun): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Crab` (gun): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Boss` (gun): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Gravity` (ability): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Crystal` (gun): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Item `Extra Knife` (gun): pick up, use (E/R/Mouse3), drop, re-pick; effect fires and cooldown shows.
+- [ ] Ride the 19 fast trigger_push(es) (e.g. trigger_push 'wpn_car_trigger_2' hammerid 194276, speed 1500): landing spots are still reachable with TF2 movement.
+- [ ] Full round: zombies get released after setup, humans can't be stuck in spawn, round ends with a win (not only on the timer).
+- [ ] Each stage's button chain (55 buttons): every green button can be hit/E-pressed, doors open, and zombies pressing them can't skip or break a stage.
+- [ ] Ladders: climb up/down every ladder as a human and as a zombie (rlze_combat ladder movement).
+- [ ] End of map: final escape/nuke kills zombies or triggers the BLU win; next round resets doors/items.

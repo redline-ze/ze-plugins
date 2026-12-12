@@ -42,6 +42,8 @@ ConVar g_cvAirblastCooldown;
 ConVar g_cvFallDamageScale;
 ConVar g_cvScoutSpeedScale;
 ConVar g_cvFonBoostScale;
+ConVar g_cvSoldierAirControl;
+ConVar g_cvDemoAirControl;
 ConVar g_cvBowExplosion;
 ConVar g_cvBowExplosionDmg;
 ConVar g_cvBowExplosionRadius;
@@ -71,6 +73,7 @@ float g_flNextStuckUse[MAXPLAYERS + 1];
 float g_flFonPrevVel[MAXPLAYERS + 1][VEC3_LEN];
 bool  g_bFonPending[MAXPLAYERS + 1];
 float g_flScoutSpeedAttr[MAXPLAYERS + 1];   // "move speed bonus" value we put on the player (1.0 = none)
+float g_flAirControlAttr[MAXPLAYERS + 1];   // "mod_air_control_blast_jump" value we put on the player (1.0 = none)
 
 float g_flPreDamageVel[MAXPLAYERS + 1][VEC3_LEN];
 bool  g_bBlastJumpPending[MAXPLAYERS + 1];
@@ -133,6 +136,8 @@ public void OnPluginStart()
     g_cvFallDamageScale   = CreateConVar("sm_rlze_falldamage_scale", "0.25", "Fall damage multiplier for Human Survivors (Zombies take none).", _, true, 0.0, true, 1.0);
 
     g_cvScoutSpeedScale    = CreateConVar("sm_rlze_scout_speed_scale", "0.85", "Speed multiplier for Human Scouts (1.0 = stock TF2 Scout speed).", _, true, 0.5, true, 1.5);
+    g_cvSoldierAirControl  = CreateConVar("sm_rlze_soldier_air_control", "0.5", "Air control of Survivor Soldiers while rocket jumping (1.0 = stock, 0.5 = half), against pogo / air-strafe tricks.", _, true, 0.1, true, 1.0);
+    g_cvDemoAirControl     = CreateConVar("sm_rlze_demo_air_control", "1.0", "Air control of Survivor Demomen while sticky jumping (1.0 = stock).", _, true, 0.1, true, 1.0);
     g_cvFonBoostScale      = CreateConVar("sm_rlze_fon_boost_scale", "0.55", "Scales the upward self-push from Force-of-Nature shots while airborne (1.0 = stock).", _, true, 0.0, true, 1.0);
     g_cvBowExplosion       = CreateConVar("sm_rlze_bow_explosion", "1", "Human Huntsman / Fortified Compound arrows explode on impact.", _, true, 0.0, true, 1.0);
     g_cvBowExplosionDmg    = CreateConVar("sm_rlze_bow_explosion_damage", "90.0", "Explosion damage dealt to Zombies in radius by bow arrows.", _, true, 0.0, true, 500.0);
@@ -208,13 +213,18 @@ public void OnPluginEnd()
 {
     RLZE_RestoreConVars(g_hCvarOriginals);
 
-    // Don't leave the Scout speed attribute on players after unload
+    // Don't leave the Scout speed / air control attributes on players after unload
     for (int i = 1; i <= MaxClients; i++)
     {
         if (IsClientInGame(i) && FloatAbs(g_flScoutSpeedAttr[i] - 1.0) >= 0.001 && g_flScoutSpeedAttr[i] > 0.0)
         {
             SetPlayerSpeedAttribute(i, 1.0);
             g_flScoutSpeedAttr[i] = 1.0;
+        }
+        if (IsClientInGame(i) && FloatAbs(g_flAirControlAttr[i] - 1.0) >= 0.001 && g_flAirControlAttr[i] > 0.0)
+        {
+            SetPlayerAttribute(i, "mod_air_control_blast_jump", 1.0);
+            g_flAirControlAttr[i] = 1.0;
         }
     }
 }
@@ -274,6 +284,7 @@ public void OnClientPutInServer(int client)
     g_bFonPending[client]      = false;
     g_bBlastJumpPending[client] = false;
     g_flScoutSpeedAttr[client] = 1.0;
+    g_flAirControlAttr[client] = 1.0;
     g_bHasSafePos[client]      = false;
     g_flNextStuckUse[client]   = 0.0;
 
@@ -505,6 +516,8 @@ public Action Command_Stuck(int client, int args)
 // tf2attributes doesn't run on 64-bit servers, so it is added through VScript.
 public void OnClientPostThinkPost(int client)
 {
+    UpdateAirControlAttribute(client);
+
     float want = 1.0;
     if (IsPlayerAlive(client) && TF2_GetPlayerClass(client) == TFClass_Scout && IsRedlineEnabled()
         && !(LibraryExists("redline_ze") && RLZE_IsPlayerZombie(client)))
@@ -531,17 +544,49 @@ public void OnClientPostThinkPost(int client)
 
 void SetPlayerSpeedAttribute(int client, float value)
 {
-    char code[96];
+    SetPlayerAttribute(client, "move speed bonus", value);
+}
+
+void SetPlayerAttribute(int client, const char[] attribute, float value)
+{
+    char code[BUF_LARGE];
     if (FloatAbs(value - 1.0) < 0.001)
     {
-        strcopy(code, sizeof(code), "self.RemoveCustomAttribute(\"move speed bonus\")");
+        FormatEx(code, sizeof(code), "self.RemoveCustomAttribute(\"%s\")", attribute);
     }
     else
     {
-        FormatEx(code, sizeof(code), "self.AddCustomAttribute(\"move speed bonus\", %.3f, -1)", value);
+        FormatEx(code, sizeof(code), "self.AddCustomAttribute(\"%s\", %.3f, -1)", attribute, value);
     }
     SetVariantString(code);
     AcceptEntityInput(client, "RunScriptCode");
+}
+
+// Survivor Soldiers (and Demomen, off by default) get less air control while blast jumping, through
+// TF2's own blast-jump air control attribute (the Mantreads / Air Strike one, below 1.0 here). It is a
+// networked attribute, so the client predicts it: no rubber-banding mid-air.
+void UpdateAirControlAttribute(int client)
+{
+    float want = 1.0;
+    if (IsPlayerAlive(client) && IsRedlineEnabled() && IsSurvivorSafe(client))
+    {
+        TFClassType cls = TF2_GetPlayerClass(client);
+        if (cls == TFClass_Soldier)
+        {
+            want = g_cvSoldierAirControl.FloatValue;
+        }
+        else if (cls == TFClass_DemoMan)
+        {
+            want = g_cvDemoAirControl.FloatValue;
+        }
+    }
+
+    if (FloatAbs(want - g_flAirControlAttr[client]) < 0.001)
+    {
+        return;
+    }
+    g_flAirControlAttr[client] = want;
+    SetPlayerAttribute(client, "mod_air_control_blast_jump", want);
 }
 
 // Force-of-Nature: after a shot fired while airborne, cut the upward part of the self-knockback.
@@ -800,6 +845,7 @@ public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast
         g_flNextSniperClimb[client] = 0.0;
         g_bHasSafePos[client] = false;
         g_flScoutSpeedAttr[client] = 0.0;   // force a re-check (apply or remove) on the next think
+        g_flAirControlAttr[client] = 0.0;
     }
 
     if (!IsRedlineEnabled())

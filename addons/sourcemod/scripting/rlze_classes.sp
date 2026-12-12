@@ -37,7 +37,7 @@ ConVar g_cvSpyMinesMax;
 ConVar g_cvMineRadius;
 ConVar g_cvMineSlowDur;
 ConVar g_cvZombieEsp;
-ConVar g_cvCloakDrainRate;
+ConVar g_cvCloakTimeScale;
 ConVar g_cvPersonalTeleporters;
 ConVar g_cvLeaderCooldown;
 ConVar g_cvClassInfo;
@@ -58,6 +58,7 @@ float  g_flNextMineDeploy[MAXPLAYERS + 1];
 float  g_flNextLeaderCmd[MAXPLAYERS + 1];
 float  g_flNextCloakWarning[MAXPLAYERS + 1];
 float  g_flNextBanNotice[MAXPLAYERS + 1];
+float  g_flCloakMeterSet[MAXPLAYERS + 1];   // cloak meter we left a cloaked Spy at last tick (-1 = not tracking)
 
 ArrayList g_hMines;
 
@@ -79,7 +80,7 @@ public void OnPluginStart()
     g_cvMineRadius      = CreateConVar("sm_rlze_mine_radius", "160.0", "Trigger and freeze radius for Spy Tripmines.", _, true, 60.0, true, 400.0);
     g_cvMineSlowDur     = CreateConVar("sm_rlze_mine_freeze_dur", "2.5", "Freeze-slow duration in seconds for Spy Tripmines.", _, true, 0.5, true, 8.0);
     g_cvZombieEsp       = CreateConVar("sm_rlze_zombie_esp", "1", "Show Survivor HP readout when Zombies aim at undisguised Survivors.", _, true, 0.0, true, 1.0);
-    g_cvCloakDrainRate  = CreateConVar("sm_rlze_cloak_drain_rate", "12.0", "Additional Spy cloak meter drained per second for Humans and Zombies.", _, true, 0.0, true, 50.0);
+    g_cvCloakTimeScale  = CreateConVar("sm_rlze_cloak_time_scale", "0.75", "How long Spy cloak lasts compared to stock TF2, for Survivors and Zombies (0.75 = 75%, 1.0 = stock). Works for every watch.", _, true, 0.2, true, 1.0);
     g_cvPersonalTeleporters = CreateConVar("sm_rlze_personal_teleporters", "1", "Restrict each Engineer teleporter to its living Human builder.", _, true, 0.0, true, 1.0);
     g_cvLeaderCooldown  = CreateConVar("sm_rlze_leader_cooldown", "8.0", "Seconds between Tactical Leader voice-command beacon callouts.", _, true, 1.0, true, 60.0);
 
@@ -150,6 +151,7 @@ public void OnClientPutInServer(int client)
     g_flNextLeaderCmd[client] = 0.0;
     g_flNextCloakWarning[client] = 0.0;
     g_flNextBanNotice[client] = 0.0;
+    g_flCloakMeterSet[client] = -1.0;
 
     SDKHook(client, SDKHook_OnTakeDamage, OnClientTakeDamage);
 }
@@ -403,37 +405,42 @@ void WarnCloakAndDagger(int client)
     }
 }
 
+// Cloak lasts sm_rlze_cloak_time_scale of its stock time. The game's own drain since the last tick is
+// measured (it differs per watch) and drained again by the missing share, so every watch is scaled alike.
 public Action Timer_DrainSpyCloak(Handle timer)
 {
-    if (!IsRedlineRound())
-    {
-        return Plugin_Continue;
-    }
-
-    float drain = g_cvCloakDrainRate.FloatValue * 0.2;
-    if (drain <= 0.0)
-    {
-        return Plugin_Continue;
-    }
+    float scale = g_cvCloakTimeScale.FloatValue;
+    bool active = IsRedlineRound() && scale < 0.999;
 
     for (int client = 1; client <= MaxClients; client++)
     {
-        if (!IsClientInGame(client) || !IsPlayerAlive(client)
+        if (!active || !IsClientInGame(client) || !IsPlayerAlive(client)
             || TF2_GetPlayerClass(client) != TFClass_Spy
             || !TF2_IsPlayerInCondition(client, TFCond_Cloaked))
         {
+            g_flCloakMeterSet[client] = -1.0;
             continue;
         }
 
-        float meter = GetEntPropFloat(client, Prop_Send, "m_flCloakMeter") - drain;
+        float meter = GetEntPropFloat(client, Prop_Send, "m_flCloakMeter");
+        float last = g_flCloakMeterSet[client];
+        g_flCloakMeterSet[client] = meter;
+        if (last < 0.0 || meter >= last)
+        {
+            continue; // first tick of this cloak, or the meter went up (pickup): nothing to scale
+        }
+
+        meter -= (last - meter) * (1.0 / scale - 1.0);
         if (meter <= 0.0)
         {
             SetEntPropFloat(client, Prop_Send, "m_flCloakMeter", 0.0);
             TF2_RemoveCondition(client, TFCond_Cloaked);
+            g_flCloakMeterSet[client] = -1.0;
         }
         else
         {
             SetEntPropFloat(client, Prop_Send, "m_flCloakMeter", meter);
+            g_flCloakMeterSet[client] = meter;
         }
     }
 
@@ -1277,6 +1284,10 @@ void AddHumanClassLines(Panel panel, TFClassType cls)
         case TFClass_Soldier:
         {
             AddInfoLine(panel, "- Rocket jumps are weaker (no skipping stages).");
+            if (GetCvarFloat("sm_rlze_soldier_air_control", 0.5) < 0.999)
+            {
+                AddInfoLine(panel, "- Less air control while rocket jumping (%d%%).", RoundToNearest(GetCvarFloat("sm_rlze_soldier_air_control", 0.5) * 100.0));
+            }
             AddInfoLine(panel, "- The Rocket Jumper is swapped for the stock launcher.");
         }
         case TFClass_Pyro:
@@ -1322,7 +1333,7 @@ void AddHumanClassLines(Panel panel, TFClassType cls)
             AddInfoLine(panel, "  a Freeze Tripmine (%d per round).", g_cvSpyMinesMax.IntValue);
             AddInfoLine(panel, "- Backstab: %d damage. Spy-cicle: 350 + freeze.", RoundToNearest(GetCvarFloat("sm_rlze_backstab_damage", 600.0)));
             AddInfoLine(panel, "- With the Dead Ringer ready, a Zombie hit on you deals at most 65.");
-            AddInfoLine(panel, "- Cloak drains faster. Cloak and Dagger is disabled.");
+            AddInfoLine(panel, "- Cloak lasts %d%% of normal. Cloak and Dagger is disabled.", RoundToNearest(g_cvCloakTimeScale.FloatValue * 100.0));
         }
     }
 
@@ -1368,7 +1379,7 @@ void AddZombieClassLines(Panel panel, TFClassType cls)
         }
         case TFClass_Spy:
         {
-            AddInfoLine(panel, "- You keep the Invis Watch / Dead Ringer (cloak drains faster).");
+            AddInfoLine(panel, "- You keep the Invis Watch / Dead Ringer (cloak lasts %d%% of normal).", RoundToNearest(g_cvCloakTimeScale.FloatValue * 100.0));
             AddInfoLine(panel, "- Knocked back 10%% more. A backstab infects at once;");
             AddInfoLine(panel, "  other hits: a Survivor turns after %d of them.", RoundToNearest(GetCvarFloat("sm_rlze_infect_hits_spy", 2.0)));
         }

@@ -1367,7 +1367,8 @@ void AddZombieClassLines(Panel panel, TFClassType cls)
         }
         case TFClass_Sniper:
         {
-            AddInfoLine(panel, "- Swing your melee at a wall to climb it.");
+            AddInfoLine(panel, "- Swing your melee at a wall to climb it: one boost every %.1fs,", GetCvarFloat("sm_rlze_sniper_climb_cooldown", 1.5));
+            AddInfoLine(panel, "  up to %d before you have to land.", RoundToNearest(GetCvarFloat("sm_rlze_sniper_climb_max", 3.0)));
             AddInfoLine(panel, "- Knocked back 10%% more. Melee hits deal up to 70.");
         }
         case TFClass_Spy:

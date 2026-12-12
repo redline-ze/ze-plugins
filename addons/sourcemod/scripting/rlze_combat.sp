@@ -35,6 +35,9 @@ ConVar g_cvLadders;
 ConVar g_cvLadderSpeed;
 ConVar g_cvLadderStrafe;
 ConVar g_cvSniperClimb;
+ConVar g_cvSniperClimbCooldown;
+ConVar g_cvSniperClimbMax;
+ConVar g_cvSniperClimbSpeed;
 ConVar g_cvAirblastCooldown;
 ConVar g_cvFallDamageScale;
 ConVar g_cvScoutSpeedScale;
@@ -88,6 +91,8 @@ bool  g_bOnLadder[MAXPLAYERS + 1];
 float g_flLadderDetachUntil[MAXPLAYERS + 1];
 float g_flNextSyringeStun[MAXPLAYERS + 1];
 float g_flNextKbStun[MAXPLAYERS + 1];
+float g_flNextSniperClimb[MAXPLAYERS + 1];
+int   g_iSniperClimbsInAir[MAXPLAYERS + 1];
 
 // Knockback burst: rapid small hits (minigun bullets, shotgun pellets) each push too little to lift a
 // Zombie off the floor or slow it, so they only cancelled its run and pinned it in place. Their pushes
@@ -121,6 +126,9 @@ public void OnPluginStart()
     g_cvLadderSpeed       = CreateConVar("sm_rlze_ladder_speed", "310.0", "Vertical movement speed on CS:S func_ladders.", _, true, 100.0, true, 600.0);
     g_cvLadderStrafe      = CreateConVar("sm_rlze_ladder_strafe", "190.0", "Horizontal movement speed while strafing on ladders.", _, true, 0.0, true, 400.0);
     g_cvSniperClimb       = CreateConVar("sm_rlze_sniper_climb", "1", "Allow Zombie Snipers (not Humans) to wall-climb with melee swings.", _, true, 0.0, true, 1.0);
+    g_cvSniperClimbCooldown = CreateConVar("sm_rlze_sniper_climb_cooldown", "1.5", "Seconds between two Zombie Sniper wall-climb boosts.", _, true, 0.0, true, 10.0);
+    g_cvSniperClimbMax    = CreateConVar("sm_rlze_sniper_climb_max", "3", "Wall-climb boosts a Zombie Sniper gets before touching the ground again (0 = no limit).", _, true, 0.0, true, 20.0);
+    g_cvSniperClimbSpeed  = CreateConVar("sm_rlze_sniper_climb_speed", "480.0", "Upward speed of one Zombie Sniper wall-climb boost.", _, true, 100.0, true, 1000.0);
     g_cvAirblastCooldown  = CreateConVar("sm_rlze_airblast_cooldown", "3.5", "Minimum time between Human Pyro airblasts.", _, true, 0.5, true, 15.0);
     g_cvFallDamageScale   = CreateConVar("sm_rlze_falldamage_scale", "0.25", "Fall damage multiplier for Human Survivors (Zombies take none).", _, true, 0.0, true, 1.0);
 
@@ -254,6 +262,8 @@ public void OnClientPutInServer(int client)
     g_flLadderDetachUntil[client] = 0.0;
     g_flNextSyringeStun[client] = 0.0;
     g_flNextKbStun[client] = 0.0;
+    g_flNextSniperClimb[client] = 0.0;
+    g_iSniperClimbsInAir[client] = 0;
     g_flKbBurst[client] = 0.0;
     g_flKbBurstTime[client] = 0.0;
     g_flNextAirblast[client] = 0.0;
@@ -786,6 +796,8 @@ public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast
         ResetPlayerLadderState(client);
         g_iAirJumpsUsed[client] = 0;
         g_iPrevButtons[client] = 0;
+        g_iSniperClimbsInAir[client] = 0;
+        g_flNextSniperClimb[client] = 0.0;
         g_bHasSafePos[client] = false;
         g_flScoutSpeedAttr[client] = 0.0;   // force a re-check (apply or remove) on the next think
     }
@@ -907,6 +919,11 @@ public Action OnPlayerRunCmd(int client, int &buttons)
         && !(LibraryExists("redline_ze") && RLZE_IsPlayerZombie(client)))
     {
         HandleForceOfNature(client, buttons);
+    }
+
+    if ((GetEntityFlags(client) & FL_ONGROUND) != 0)
+    {
+        g_iSniperClimbsInAir[client] = 0;
     }
 
     bool wasOnLadder = g_bOnLadder[client];
@@ -1774,10 +1791,22 @@ public Action TF2_CalcIsAttackCritical(int client, int weapon, char[] weaponname
 
     bool hit = TR_DidHit(trace);
     delete trace;
-    if (hit)
+    if (!hit)
     {
-        RequestFrame(Frame_ApplySniperClimb, GetClientUserId(client));
+        return Plugin_Continue;
     }
+
+    // Swinging into a wall again and again used to climb forever: one boost per cooldown, and only a few
+    // before the Sniper has to land.
+    float now = GetGameTime();
+    int maxClimbs = g_cvSniperClimbMax.IntValue;
+    if (now < g_flNextSniperClimb[client] || (maxClimbs > 0 && g_iSniperClimbsInAir[client] >= maxClimbs))
+    {
+        return Plugin_Continue;
+    }
+    g_flNextSniperClimb[client] = now + g_cvSniperClimbCooldown.FloatValue;
+    g_iSniperClimbsInAir[client]++;
+    RequestFrame(Frame_ApplySniperClimb, GetClientUserId(client));
 
     return Plugin_Continue;
 }
@@ -1799,7 +1828,7 @@ public void Frame_ApplySniperClimb(int userid)
 
     float velocity[VEC3_LEN];
     GetEntPropVector(client, Prop_Data, "m_vecVelocity", velocity);
-    velocity[AXIS_Z] = 480.0;
+    velocity[AXIS_Z] = g_cvSniperClimbSpeed.FloatValue;
     TeleportEntity(client, NULL_VECTOR, NULL_VECTOR, velocity);
 }
 

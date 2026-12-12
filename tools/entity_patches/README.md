@@ -1,8 +1,9 @@
 # Entity patches
 
 Small, reviewed fixes to a map's entity lump, applied with `tools/bsp_entity_patch.py`.
-Only the entity lump changes, so players don't have to re-download the map (the engine's map
-check skips that lump) and the FastDL `.bz2` can stay as it is.
+Only the entity lump changes, so players who already have the map don't have to re-download it (the
+engine's map check skips that lump). The FastDL `.bz2` must still be rebuilt: new players download it, and
+it has to unpack to the exact BSP the server runs (`tools/fastdl_sync.sh`, last step below).
 
 | Map | Fix |
 | --- | --- |
@@ -22,6 +23,7 @@ python3 -I tools/bsp_entity_patch.py ~/tf2server/tf/maps/$M.bsp tools/entity_pat
 python3 -I tools/bsp_entity_patch.py ~/tf2server/tf/maps/$M.bsp tools/entity_patches/$M.json -o /tmp/$M.bsp
 cp ~/tf2server/tf/maps/$M.bsp ~/rlze_map_backups/$M.bsp.orig   # keep the original
 mv /tmp/$M.bsp ~/tf2server/tf/maps/$M.bsp
+bash tools/fastdl_sync.sh $M                                    # rebuild the FastDL .bz2
 ```
 
 The tool refuses to run twice on the same map (the outputs it removes are gone), so a re-run

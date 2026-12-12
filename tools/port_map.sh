@@ -122,12 +122,8 @@ echo "[+] Installed live MapProfile -> $SERVER_CFG_DIR/${OUT_NAME}.cfg"
 
 # 5. Compress .bsp.bz2 for Nginx FastDL
 if [ -d "$FASTDL_MAPS_DIR" ]; then
-    echo "[*] Compressing ${OUT_NAME}.bsp.bz2 for Nginx FastDL..."
-    bzip2 -k9f "$OUT_BSP"
-    if [ "${OUT_BSP}.bz2" != "$FASTDL_MAPS_DIR/${OUT_NAME}.bsp.bz2" ]; then
-        mv -f "${OUT_BSP}.bz2" "$FASTDL_MAPS_DIR/${OUT_NAME}.bsp.bz2"
-    fi
-    chmod 644 "$FASTDL_MAPS_DIR/${OUT_NAME}.bsp.bz2"
+    echo "[*] Syncing ${OUT_NAME}.bsp.bz2 for Nginx FastDL..."
+    bash "$REPO_ROOT/tools/fastdl_sync.sh" --maps-dir "$TF2_DIR/maps" --fastdl-dir "$FASTDL_MAPS_DIR" "$OUT_NAME"
     echo "[+] FastDL ready -> $FASTDL_MAPS_DIR/${OUT_NAME}.bsp.bz2"
 else
     echo "[!] Skipped FastDL .bz2 (FASTDL_MAPS_DIR '$FASTDL_MAPS_DIR' not found)"

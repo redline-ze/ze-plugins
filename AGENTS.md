@@ -20,6 +20,7 @@ When in doubt, prefer the existing code's patterns over new inventions.
 | `tools/validate_profiles.py` | Map profile checker (CI); `--maps-dir` mode also checks entity names against BSPs |
 | `tools/audit_missing.py` | Lists materials/models a ported BSP needs but no content source provides |
 | `tools/port_map.sh` | Wrapper for the full port pipeline |
+| `tools/fastdl_sync.sh` | Checks every map's FastDL `.bz2` unpacks to the live BSP (md5), rebuilds stale ones |
 | `tools/test_*.py` | Unit tests for the porter and the profile validator |
 | `build.sh` | Builds every `rlze_*.sp`; honours `SPCOMP_PATH`, `SM_INCLUDE_PATH` |
 | `.github/workflows/build.yml` | CI: profile validation, Python tests, pinned 64-bit compile, package, tag release |
@@ -108,5 +109,7 @@ with an unexpected compiler. Don't "fix" a build failure by changing the pin wit
 4. Upload `addons/sourcemod/scripting/` and `addons/sourcemod/configs/redline_ze/`
    (`feedback.cfg` is skipped because it is not in git).
 5. Compile all 7 on the VPS with `spcomp64 ... -E` into `../plugins/`.
-6. Check `addons/sourcemod/logs/` for new errors, and `sm plugins list` shows 7 plugins, same version.
-7. Run `RELEASE_TEST.md` before tagging a release.
+6. Rebuild FastDL .bz2: if any map BSP changed (port, re-port, entity patch), run `bash tools/fastdl_sync.sh`
+   on the VPS; every map must print `OK` or `REBUILT` (`--check` only reports).
+7. Check `addons/sourcemod/logs/` for new errors, and `sm plugins list` shows 7 plugins, same version.
+8. Run `RELEASE_TEST.md` before tagging a release.

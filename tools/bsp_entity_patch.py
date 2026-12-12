@@ -162,6 +162,8 @@ def main() -> int:
     bsp.lumps[porter.LUMP_ENTITIES].data = porter.serialize_entities(entities)
     bsp.save(args.output_bsp)
     print(f"[+] wrote {args.output_bsp}")
+    print(f"[!] after moving it into the maps folder, rebuild the FastDL archive: "
+          f"bash tools/fastdl_sync.sh {args.output_bsp.stem}")
     return 0
 
 

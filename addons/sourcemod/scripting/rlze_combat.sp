@@ -88,6 +88,14 @@ bool  g_bOnLadder[MAXPLAYERS + 1];
 float g_flLadderDetachUntil[MAXPLAYERS + 1];
 float g_flNextSyringeStun[MAXPLAYERS + 1];
 float g_flNextKbStun[MAXPLAYERS + 1];
+
+// Knockback burst: rapid small hits (minigun bullets, shotgun pellets) each push too little to lift a
+// Zombie off the floor or slow it, so they only cancelled its run and pinned it in place. Their pushes
+// are summed over a short, decaying window and the pop / slow use that sum instead of the single hit.
+#define KB_BURST_WINDOW 0.30
+#define KB_BURST_MIN    60.0
+float g_flKbBurst[MAXPLAYERS + 1];
+float g_flKbBurstTime[MAXPLAYERS + 1];
 float g_vLadderNormal[MAXPLAYERS + 1][VEC3_LEN];
 bool  g_bHasLadderNormal[MAXPLAYERS + 1];
 bool  g_bInBowBlast;   // bow explosion damage in progress: its push is applied by DoBowExplosion itself
@@ -125,7 +133,7 @@ public void OnPluginStart()
     g_cvKamikazeKbScale    = CreateConVar("sm_rlze_kamikaze_kb_scale", "0.25", "Knockback scale on Zombies hit by the Soldier Kamikaze taunt (1.0 = full 500-damage push).", _, true, 0.0, true, 1.0);
     g_cvKbApproachBrake    = CreateConVar("sm_rlze_kb_approach_brake", "1.0", "Share of a Zombie's run toward the shooter cancelled on each hit (1.0 = full stop, 0.75 = old value).", _, true, 0.0, true, 1.0);
     g_cvKbBlastMult        = CreateConVar("sm_rlze_kb_blast_mult", "1.40", "Extra knockback multiplier for Survivor explosions (rockets, grenades, stickies, bow blasts) on Zombies.", _, true, 0.1, true, 5.0);
-    g_cvKbStunTime         = CreateConVar("sm_rlze_kb_stun_time", "0.30", "Seconds a Zombie is slowed after a knockback hit from a Survivor, so it can't walk straight back in (0 = off).", _, true, 0.0, true, 2.0);
+    g_cvKbStunTime         = CreateConVar("sm_rlze_kb_stun_time", "1.0", "Seconds a Zombie stays slowed after Survivor knockback (refreshed while it keeps getting hit), so a horde you sweep with fire stays slowed (0 = off).", _, true, 0.0, true, 3.0);
     g_cvKbStunSlow         = CreateConVar("sm_rlze_kb_stun_slow", "0.40", "How much that short slow cuts a Zombie's movement speed (0.40 = 40% slower).", _, true, 0.0, true, 0.9);
     g_cvBowExplosionKb     = CreateConVar("sm_rlze_bow_explosion_kb", "90.0", "Knockback of a bow arrow explosion on Zombies, as if it were this much damage (scaled by distance; sm_rlze_kb_scale and sm_rlze_kb_blast_mult apply).", _, true, 0.0, true, 500.0);
     g_cvBowJumpForce       = CreateConVar("sm_rlze_bow_jump_force", "450.0", "Push a Survivor Sniper gets from their own bow arrow exploding next to them (bow jump, like a rocket jump). 0 = off.", _, true, 0.0, true, 1200.0);
@@ -246,6 +254,8 @@ public void OnClientPutInServer(int client)
     g_flLadderDetachUntil[client] = 0.0;
     g_flNextSyringeStun[client] = 0.0;
     g_flNextKbStun[client] = 0.0;
+    g_flKbBurst[client] = 0.0;
+    g_flKbBurstTime[client] = 0.0;
     g_flNextAirblast[client] = 0.0;
     g_flNextAirblastHint[client] = 0.0;
     g_iPreAirblastWeapon[client] = -1;
@@ -1516,12 +1526,12 @@ public void OnClientTakeDamagePost(int victim,int attacker, int inflictor, float
 
     // Soldier Kamikaze: 500 damage would fling Zombies across the map, keep its push small
     float kbDamage = (damagecustom == TF_CUSTOM_TAUNT_GRENADE) ? damage * g_cvKamikazeKbScale.FloatValue : damage;
-    float pushForce = ApplyZombieKnockback(victim, attacker, inflictor, weapon, kbDamage, damagetype);
-    TryApplyKnockbackStun(victim, attacker, pushForce);
+    float burst = ApplyZombieKnockback(victim, attacker, inflictor, weapon, kbDamage, damagetype);
+    TryApplyKnockbackStun(victim, attacker, burst);
     TryApplyWeaponStun(victim, attacker, weapon, inflictor);
 }
 
-// Returns the push speed it applied (0 = none).
+// Returns the Zombie's knockback burst after this hit (recent pushes summed, see KB_BURST_WINDOW).
 float ApplyZombieKnockback(int victim, int attacker, int inflictor, int weapon, float damage, int damagetype)
 {
     float srcPos[VEC3_LEN];
@@ -1589,24 +1599,44 @@ float ApplyZombieKnockback(int victim, int attacker, int inflictor, int weapon, 
         curVel[AXIS_Y] *= ratio;
     }
 
+    float burst = isSentry ? pushForce : AddKnockbackBurst(victim, pushForce);
+
     // The pop is the same for every class (no class resist): below ~150 speed the Zombie stays on the
     // floor and ground friction eats most of the push, which is why it could just walk back in.
-    if ((GetEntityFlags(victim) & FL_ONGROUND) != 0 && !isSentry && pushForce > 60.0)
+    if ((GetEntityFlags(victim) & FL_ONGROUND) != 0 && !isSentry && burst > KB_BURST_MIN)
     {
         curVel[AXIS_Z] = FloatMax(curVel[AXIS_Z], g_cvKbUpwardLift.FloatValue);
     }
 
     TeleportEntity(victim, NULL_VECTOR, NULL_VECTOR, curVel);
-    return pushForce;
+    return burst;
 }
 
-// Short slow after a real knockback hit (Otakutf style): the Zombie can't simply run straight back at the
-// Survivors while it is being pushed. Sentries and tiny hits (single pellets far away) don't slow.
+float AddKnockbackBurst(int victim, float pushForce)
+{
+    float now = GetGameTime();
+    float since = now - g_flKbBurstTime[victim];
+    if (since >= KB_BURST_WINDOW || since < 0.0)
+    {
+        g_flKbBurst[victim] = 0.0;
+    }
+    else
+    {
+        g_flKbBurst[victim] *= 1.0 - since / KB_BURST_WINDOW;
+    }
+    g_flKbBurst[victim] += pushForce;
+    g_flKbBurstTime[victim] = now;
+    return g_flKbBurst[victim];
+}
+
+// Slow after real knockback (Otakutf style): the Zombie can't simply run straight back at the Survivors
+// while it is being pushed, and it lasts long enough that sweeping fire across a horde slows all of it.
+// A single tiny hit (one pellet far away) doesn't slow; a stream of them (minigun) does.
 void TryApplyKnockbackStun(int victim, int attacker, float pushForce)
 {
     float dur = g_cvKbStunTime.FloatValue;
     float slow = g_cvKbStunSlow.FloatValue;
-    if (dur <= 0.0 || slow <= 0.0 || pushForce <= 60.0 || !IsPlayerAlive(victim))
+    if (dur <= 0.0 || slow <= 0.0 || pushForce <= KB_BURST_MIN || !IsPlayerAlive(victim))
     {
         return;
     }

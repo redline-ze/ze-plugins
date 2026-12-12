@@ -488,13 +488,18 @@ public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
 
         if (team == TFTeam_Red || team == TFTeam_Blue || returnFromElim)
         {
+            // Last round's Zombies were already respawned in the RED spawn before this event. Switching
+            // them alive would leave the new Survivors standing in the Zombie spawn, so respawn them at
+            // a BLU spawn instead (ze_metro_world: RED room teleports out after the outbreak).
+            bool movedToBlue = false;
             if (TF2_GetClientTeam(i) != TFTeam_Blue)
             {
                 SwitchTeamAlive(i, TFTeam_Blue);
+                movedToBlue = true;
             }
 
             SetEntProp(i, Prop_Send, "m_CollisionGroup", COLLISION_GROUP_PLAYER);
-            if (!IsPlayerAlive(i))
+            if (!IsPlayerAlive(i) || movedToBlue)
             {
                 TF2_RespawnPlayer(i);
             }

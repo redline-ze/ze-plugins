@@ -1,0 +1,12 @@
+{
+  "map": "ze_ffvii_mako_reactor_v5_3_tf2",
+  "note": "Keep Mako Reactor on Normal (level 1). Beating Normal no longer unlocks Hard for the next round, and the win message stops announcing it. Admin difficulty buttons still work for the current round.",
+  "edits": [
+    {
+      "why": "trigger_n_m (Normal beaten): don't switch the next round to Hard",
+      "match": {"classname": "trigger_once", "targetname": "trigger_n_m"},
+      "remove_outputs": ["dificultad_inicio_dificil,Disable", "dificultad_inicio_medio,Enable"],
+      "replace_in_outputs": [[" The challenge begins at HARD mode !", ""]]
+    }
+  ]
+}

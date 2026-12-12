@@ -46,9 +46,12 @@ ConVar g_cvStripSpawnRooms;
 bool g_bLastHumanDone;
 
 // World-kill burst tracking for the "every Zombie wiped at once" rule (finale nukes)
-#define WORLD_WIPE_WINDOW 1.5
+#define WORLD_WIPE_WINDOW 2.5
 float g_flWorldKillBurstStart;
+float g_flWorldKillBurstLast;
 int   g_iWorldKillBurst;
+float g_flLastSpawnTime[MAXPLAYERS + 1];
+int   g_iRoundWinRef = INVALID_ENT_REFERENCE;
 
 // Outbreak countdown timer (kept so a round restart during setup can't start a second one)
 Handle g_hSetupTimer;
@@ -1246,6 +1249,12 @@ float GetZombieMeleeDamageCap(TFClassType zombieClass)
 
 public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast)
 {
+    int spawned = GetClientOfUserId(event.GetInt("userid"));
+    if (spawned > 0)
+    {
+        g_flLastSpawnTime[spawned] = GetGameTime();
+    }
+
     if (!IsModEnabled())
     {
         return;
@@ -1411,21 +1420,50 @@ public void Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast
         }
 
         // Killed by the map (finale nuke, kill pit...) rather than a player
-        int killer = GetClientOfUserId(event.GetInt("attacker"));
-        if (g_cvWorldWipeWin.BoolValue && killer == 0)
+        if (g_cvWorldWipeWin.BoolValue && IsMapHazardKill(event))
         {
             float now = GetGameTime();
-            if (g_iWorldKillBurst == 0 || now - g_flWorldKillBurstStart > WORLD_WIPE_WINDOW)
+            if (g_iWorldKillBurst == 0 || now - g_flWorldKillBurstLast > WORLD_WIPE_WINDOW)
             {
                 g_flWorldKillBurstStart = now;
                 g_iWorldKillBurst = 0;
             }
+            g_flWorldKillBurstLast = now;
             g_iWorldKillBurst++;
             RequestFrame(Frame_CheckZombieWipe);
         }
     }
 
     RequestFrame(Frame_CheckWinConditions);
+}
+
+// A death caused by the map. TF2 credits a map kill (nuke, kill pit) to the last Survivor who hurt the
+// Zombie in the seconds before, so the "attacker" alone is not enough: in a finale defense nearly every
+// nuked Zombie was just shot, and none of those deaths counted toward the wipe. The thing that dealt the
+// killing damage (trigger_hurt, point_hurt, env_explosion, the world...) tells it apart.
+bool IsMapHazardKill(Event event)
+{
+    int killer = GetClientOfUserId(event.GetInt("attacker"));
+    if (killer == 0)
+    {
+        return true;
+    }
+
+    int inflictor = event.GetInt("inflictor_entindex");
+    if (inflictor == 0)
+    {
+        return true;   // worldspawn
+    }
+    if (inflictor <= MaxClients || !IsValidEntity(inflictor))
+    {
+        return false;  // a player's own hit, or unknown: not the map
+    }
+
+    char cls[BUF_MED];
+    GetEntityClassname(inflictor, cls, sizeof(cls));
+    // Players' weapons, projectiles and buildings are tf_* / obj_*; everything else is map-made
+    return (StrContains(cls, "tf_", false) != 0 && StrContains(cls, "obj_", false) != 0
+        && !StrEqual(cls, "entityflame", false));
 }
 
 // CS:S ZE rule: if every Zombie is dead at the same moment (the finale nuke), the Survivors win, even if
@@ -1450,8 +1488,10 @@ public void Frame_CheckZombieWipe()
         {
             aliveHumans++;
         }
-        else if (team == TFTeam_Red)
+        else if (team == TFTeam_Red && g_flLastSpawnTime[i] < g_flWorldKillBurstStart)
         {
+            // A Zombie that already respawned during the nuke didn't survive it: TF2 respawns can be
+            // quicker than a map's nuke takes to kill everyone, which left the round running.
             aliveZombies++;
         }
     }
@@ -1467,7 +1507,7 @@ public void Frame_CheckZombieWipe()
             activeZombies++;
         }
     }
-    bool burstRecent = (GetGameTime() - g_flWorldKillBurstStart) <= WORLD_WIPE_WINDOW;
+    bool burstRecent = (GetGameTime() - g_flWorldKillBurstLast) <= WORLD_WIPE_WINDOW;
     bool massKill = burstRecent && g_iWorldKillBurst >= 2 && (g_iWorldKillBurst * 2) >= activeZombies;
 
     if (aliveZombies == 0 && aliveHumans > 0 && massKill)
@@ -1694,16 +1734,20 @@ void ForceTeamWin(TFTeam team)
     }
     g_bRoundActive = false;
 
-    int winEnt = FindEntityByClassname(-1, "game_round_win");
-    if (winEnt == -1)
+    // Always our own entity with force_map_reset: a map's own game_round_win may be set not to reset
+    // the map, and then the next round starts with last round's map state (used items, opened doors...).
+    int winEnt = EntRefToEntIndex(g_iRoundWinRef);
+    if (winEnt == INVALID_ENT_REFERENCE || !IsValidEntity(winEnt))
     {
         winEnt = CreateEntityByName("game_round_win");
         if (winEnt == -1)
         {
             return;
         }
+        DispatchKeyValue(winEnt, "targetname", "rlze_round_win");
         DispatchKeyValue(winEnt, "force_map_reset", "1");
         DispatchSpawn(winEnt);
+        g_iRoundWinRef = EntIndexToEntRef(winEnt);
     }
 
     SetVariantInt(view_as<int>(team));

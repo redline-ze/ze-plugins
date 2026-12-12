@@ -52,6 +52,7 @@ Older release notes: see [CHANGELOG.md](CHANGELOG.md).
 | **`E`** or **`!item`** | Item holder | Use the held item's ability; the left-side HUD shows `READY` or a red `COOLDOWN Ns` |
 | **TF2 "Drop Item" key (default `L`)** or **`!drop`** | Item holder | Drop the held item at your feet |
 | **`!rtv`**, **`!nominate`** | All players | Rock the vote / nominate the next map (`!commands` show in chat; `/commands` stay silent) |
+| **`!nomlist`** / `!noms` | All players | List the maps nominated so far and who nominated them (up to 4 maps, one per player) |
 | **Shoot Yellow Props** | BLU Survivors | Damage shootable vents, barricades & boss cores (displays live remaining HP) |
 | **Equip The Atomizer** | BLU Scout | Unlocks **1 mid-air jump** (exact double-jump; stock Scout is single-jump only) |
 | **Hold `W` / `S` near a ladder** | All players | Climb CS:S `func_ladder` volumes at up to `310 HU/s`, strafe with `A` / `D`, and press `Space` to jump off |

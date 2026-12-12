@@ -223,6 +223,7 @@ public Action Timer_ResolveItems(Handle timer)
 
 void ResolveItems()
 {
+    int resolved = 0;
     for (int i = 0; i < g_iItemCount; i++)
     {
         int oldSprite = EntRefToEntIndex(g_iItemSprite[i]);
@@ -248,8 +249,23 @@ void ResolveItems()
             continue;
         }
 
+        // A carrier still parented to a player is last round's (the map was not reset): say so in the log
+        int parent = GetEntPropEnt(carrier, Prop_Data, "m_hMoveParent");
+        if (parent >= 1 && parent <= MaxClients)
+        {
+            LogMessage("[Redline ZE Items] '%s' is still attached to a player at round start: the map was not reset.", g_sItemName[i]);
+            AcceptEntityInput(carrier, "ClearParent");
+        }
+
         g_iItemCarrier[i] = EntIndexToEntRef(carrier);
         g_iItemSprite[i]  = SpawnItemOrb(carrier);
+        g_flItemUseNext[i] = 0.0;
+        resolved++;
+    }
+
+    if (g_iItemCount > 0)
+    {
+        LogMessage("[Redline ZE Items] %d of %d map item(s) found and ready.", resolved, g_iItemCount);
     }
 }
 
@@ -672,6 +688,7 @@ void UseItem(int client)
     if (pressed == 0 && found > 0)
     {
         PrintToChat(client, "%s \x07FF5050%s is not ready yet.", RLZE_CHAT_TAG, g_sItemDisplay[idx]);
+        LogMessage("[Redline ZE Items] %N used '%s': all %d of its button(s) are locked by the map.", client, g_sItemName[idx], found);
     }
     else if (pressed > 0)
     {
@@ -684,6 +701,7 @@ void UseItem(int client)
     else if (pressed == 0)
     {
         PrintToChat(client, "%s \x07FF5050%s has no usable trigger on this map.", RLZE_CHAT_TAG, g_sItemDisplay[idx]);
+        LogMessage("[Redline ZE Items] %N used '%s': none of its buttons (%s) exist right now.", client, g_sItemName[idx], g_sItemButtons[idx]);
     }
 }
 

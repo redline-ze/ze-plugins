@@ -93,6 +93,7 @@ bool         g_bShownFlTip[MAXPLAYERS + 1];
 
 char         g_szLastMapSay[BUF_TEXT];
 float        g_flLastMapSayTime;
+bool         g_bThirdPerson[MAXPLAYERS + 1];
 
 public void OnPluginStart()
 {
@@ -145,6 +146,12 @@ public void OnPluginStart()
     RegServerCmd("roundtime_new", ServerCmd_RoundTimeNew);
     RegConsoleCmd("sm_fl", Command_ToggleFlashlight, "Toggle personal ZE flashlight.");
     RegConsoleCmd("sm_flashlight", Command_ToggleFlashlight, "Toggle personal ZE flashlight.");
+    RegConsoleCmd("sm_tp", Command_ThirdPerson, "Switch to third-person view.");
+    RegConsoleCmd("sm_thirdperson", Command_ThirdPerson, "Switch to third-person view.");
+    RegConsoleCmd("sm_fp", Command_FirstPerson, "Switch back to first-person view.");
+    RegConsoleCmd("sm_firstperson", Command_FirstPerson, "Switch back to first-person view.");
+    HookEvent("player_spawn", Event_RefreshThirdPerson);
+    HookEvent("post_inventory_application", Event_RefreshThirdPerson);
     RegAdminCmd("sm_rlze_reloadprofile", Command_ReloadProfile, ADMFLAG_CONFIG, "Reload the current map's Redline ZE Map Profile.");
 
     AddCommandListener(Command_InterceptSay, "say");
@@ -675,6 +682,7 @@ public void OnMapEnd()
 
 public void OnClientDisconnect(int client)
 {
+    g_bThirdPerson[client] = false;
     DestroyFlashlightEntity(client);
     g_bFlashlightOn[client]  = false;
     g_bShownFlTip[client]    = false;
@@ -826,6 +834,62 @@ public void Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast
     if (client > 0)
     {
         DestroyFlashlightEntity(client);
+    }
+}
+
+// ========================================================================
+// !tp / !thirdperson and !fp / !firstperson: works for everyone, on every map and team
+// ========================================================================
+
+void ApplyThirdPerson(int client)
+{
+    SetVariantInt(g_bThirdPerson[client] ? 1 : 0);
+    AcceptEntityInput(client, "SetForcedTauntCam");
+}
+
+public Action Command_ThirdPerson(int client, int args)
+{
+    return SetClientThirdPerson(client, true);
+}
+
+public Action Command_FirstPerson(int client, int args)
+{
+    return SetClientThirdPerson(client, false);
+}
+
+Action SetClientThirdPerson(int client, bool thirdPerson)
+{
+    if (client <= 0 || !IsClientInGame(client))
+    {
+        return Plugin_Handled;
+    }
+
+    g_bThirdPerson[client] = thirdPerson;
+    if (IsPlayerAlive(client))
+    {
+        ApplyThirdPerson(client);
+    }
+    PrintToChat(client, "%s \x07EBEBEB%s view. Type \x07FFD700%s \x07EBEBEBto switch back.", RLZE_CHAT_TAG,
+        thirdPerson ? "Third-person" : "First-person", thirdPerson ? "!fp" : "!tp");
+    return Plugin_Handled;
+}
+
+// Respawning, infection and resupply reset the forced camera: put the player's choice back
+public void Event_RefreshThirdPerson(Event event, const char[] name, bool dontBroadcast)
+{
+    int client = GetClientOfUserId(event.GetInt("userid"));
+    if (client > 0 && g_bThirdPerson[client])
+    {
+        RequestFrame(Frame_RefreshThirdPerson, event.GetInt("userid"));
+    }
+}
+
+public void Frame_RefreshThirdPerson(int userid)
+{
+    int client = GetClientOfUserId(userid);
+    if (client > 0 && IsClientInGame(client) && IsPlayerAlive(client) && g_bThirdPerson[client])
+    {
+        ApplyThirdPerson(client);
     }
 }
 

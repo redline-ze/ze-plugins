@@ -1417,7 +1417,9 @@ public Action OnClientTakeDamage(int victim, int &attacker, int &inflictor, floa
 
     // Blast-jump nerf applies on every ZE map at all times (also while waiting for players),
     // otherwise stock rocket / sticky jumps skip whole map sections.
-    if (victim == attacker && IsSurvivorSafe(victim) && (damagetype & DMG_BLAST) != 0)
+    // The Ullapool Caber explosion stays stock TF2 (its full boost and self-damage).
+    if (victim == attacker && IsSurvivorSafe(victim) && (damagetype & DMG_BLAST) != 0
+        && damagecustom != TF_CUSTOM_STICKBOMB_EXPLOSION)
     {
         GetEntPropVector(victim, Prop_Data, "m_vecVelocity", g_flPreDamageVel[victim]);
         g_bBlastJumpPending[victim] = true;

@@ -42,6 +42,12 @@ ConVar g_cvFonBoostScale;
 ConVar g_cvBowExplosion;
 ConVar g_cvBowExplosionDmg;
 ConVar g_cvBowExplosionRadius;
+ConVar g_cvBowExplosionKb;
+ConVar g_cvBowJumpForce;
+ConVar g_cvKbBlastMult;
+ConVar g_cvKbStunTime;
+ConVar g_cvKbStunSlow;
+ConVar g_cvRemoveDeathDrops;
 
 #define ITEM_FORCE_OF_NATURE       45
 #define ITEM_FESTIVE_FORCE_NATURE  1078
@@ -81,6 +87,10 @@ int   g_iPrevButtons[MAXPLAYERS + 1];
 bool  g_bOnLadder[MAXPLAYERS + 1];
 float g_flLadderDetachUntil[MAXPLAYERS + 1];
 float g_flNextSyringeStun[MAXPLAYERS + 1];
+float g_flNextKbStun[MAXPLAYERS + 1];
+float g_vLadderNormal[MAXPLAYERS + 1][VEC3_LEN];
+bool  g_bHasLadderNormal[MAXPLAYERS + 1];
+bool  g_bInBowBlast;   // bow explosion damage in progress: its push is applied by DoBowExplosion itself
 float g_flNextAirblast[MAXPLAYERS + 1];
 float g_flPreNextSecondary[MAXPLAYERS + 1];   // weapon's next-secondary time before this tick's command
 int   g_iPreAirblastWeapon[MAXPLAYERS + 1];
@@ -93,7 +103,7 @@ public void OnPluginStart()
     g_cvKbHeavyMult       = CreateConVar("sm_rlze_kb_heavy_mult", "0.50", "Knockback multiplier on Zombie Heavy (0.50 = 50% resist).", _, true, 0.1, true, 2.0);
     g_cvKbSentryMult      = CreateConVar("sm_rlze_kb_sentry_mult", "0.35", "Knockback multiplier for Sentry Guns to prevent sky-launches.", _, true, 0.05, true, 2.0);
     g_cvKbMaxHoriz        = CreateConVar("sm_rlze_kb_max_speed", "950.0", "Maximum horizontal knockback speed on Zombies.", _, true, 150.0, true, 1200.0);
-    g_cvKbUpwardLift      = CreateConVar("sm_rlze_kb_upward_lift", "165.0", "Small upward lift when knocking back grounded Zombies.", _, true, 0.0, true, 350.0);
+    g_cvKbUpwardLift      = CreateConVar("sm_rlze_kb_upward_lift", "200.0", "Small upward pop (speed) when knocking back grounded Zombies. It lifts them off the floor so ground friction can't eat the push; below ~150 they stay glued to the floor.", _, true, 0.0, true, 350.0);
     g_cvBlastJumpScale    = CreateConVar("sm_rlze_blastjump_scale", "0.40", "Multiplier applied to Survivor rocket/sticky jump impulse.", _, true, 0.1, true, 1.0);
     g_cvBlastSelfDmgFloor = CreateConVar("sm_rlze_blastjump_selfdmg_floor", "60", "Max self-damage of a Survivor rocket/sticky jump off the floor (explosion below the player). 0 = stock.", _, true, 0.0, true, 500.0);
     g_cvBlastSelfDmgWall  = CreateConVar("sm_rlze_blastjump_selfdmg_wall", "30", "Max self-damage of a Survivor rocket/sticky jump off a wall or ceiling. 0 = stock.", _, true, 0.0, true, 500.0);
@@ -114,6 +124,12 @@ public void OnPluginStart()
 
     g_cvKamikazeKbScale    = CreateConVar("sm_rlze_kamikaze_kb_scale", "0.25", "Knockback scale on Zombies hit by the Soldier Kamikaze taunt (1.0 = full 500-damage push).", _, true, 0.0, true, 1.0);
     g_cvKbApproachBrake    = CreateConVar("sm_rlze_kb_approach_brake", "1.0", "Share of a Zombie's run toward the shooter cancelled on each hit (1.0 = full stop, 0.75 = old value).", _, true, 0.0, true, 1.0);
+    g_cvKbBlastMult        = CreateConVar("sm_rlze_kb_blast_mult", "1.40", "Extra knockback multiplier for Survivor explosions (rockets, grenades, stickies, bow blasts) on Zombies.", _, true, 0.1, true, 5.0);
+    g_cvKbStunTime         = CreateConVar("sm_rlze_kb_stun_time", "0.30", "Seconds a Zombie is slowed after a knockback hit from a Survivor, so it can't walk straight back in (0 = off).", _, true, 0.0, true, 2.0);
+    g_cvKbStunSlow         = CreateConVar("sm_rlze_kb_stun_slow", "0.40", "How much that short slow cuts a Zombie's movement speed (0.40 = 40% slower).", _, true, 0.0, true, 0.9);
+    g_cvBowExplosionKb     = CreateConVar("sm_rlze_bow_explosion_kb", "90.0", "Knockback of a bow arrow explosion on Zombies, as if it were this much damage (scaled by distance; sm_rlze_kb_scale and sm_rlze_kb_blast_mult apply).", _, true, 0.0, true, 500.0);
+    g_cvBowJumpForce       = CreateConVar("sm_rlze_bow_jump_force", "450.0", "Push a Survivor Sniper gets from their own bow arrow exploding next to them (bow jump, like a rocket jump). 0 = off.", _, true, 0.0, true, 1200.0);
+    g_cvRemoveDeathDrops   = CreateConVar("sm_rlze_remove_death_drops", "1", "Remove the ammo boxes and weapons players drop when they die (both teams), so Zombies can't pick them up.", _, true, 0.0, true, 1.0);
     g_cvLadderBrushName    = CreateConVar("sm_rlze_ladder_brush_name", "ladder", "func_brush entities whose name contains this text act as climbable ladders (TF2 ZE maps like ze_metro use 'ze_ladder'). Empty = off.");
 
     AutoExecConfig(true, "redline_ze_combat");
@@ -229,6 +245,7 @@ public void OnClientPutInServer(int client)
     g_bOnLadder[client]          = false;
     g_flLadderDetachUntil[client] = 0.0;
     g_flNextSyringeStun[client] = 0.0;
+    g_flNextKbStun[client] = 0.0;
     g_flNextAirblast[client] = 0.0;
     g_flNextAirblastHint[client] = 0.0;
     g_iPreAirblastWeapon[client] = -1;
@@ -546,9 +563,29 @@ void HandleForceOfNature(int client, int buttons)
 
 public void OnEntityCreated(int entity, const char[] classname)
 {
-    if (entity > MaxClients && StrEqual(classname, "tf_projectile_arrow"))
+    if (entity <= MaxClients)
+    {
+        return;
+    }
+
+    if (StrEqual(classname, "tf_projectile_arrow"))
     {
         SDKHook(entity, SDKHook_StartTouch, OnArrowStartTouch);
+    }
+    else if (StrEqual(classname, "tf_ammo_pack") || StrEqual(classname, "tf_dropped_weapon"))
+    {
+        // Dead players' ammo boxes / weapons: a Zombie picking one up could get ammo or a gun back
+        RequestFrame(Frame_RemoveDeathDrop, EntIndexToEntRef(entity));
+    }
+}
+
+public void Frame_RemoveDeathDrop(int ref)
+{
+    int entity = EntRefToEntIndex(ref);
+    if (entity != INVALID_ENT_REFERENCE && entity > MaxClients && IsValidEntity(entity)
+        && g_cvRemoveDeathDrops.BoolValue && IsRedlineEnabled())
+    {
+        RemoveEntity(entity);
     }
 }
 
@@ -628,6 +665,7 @@ void DoBowExplosion(int owner, int launcher, const float pos[VEC3_LEN])
 {
     float radius = g_cvBowExplosionRadius.FloatValue;
     float dmg    = g_cvBowExplosionDmg.FloatValue;
+    float kbDmg  = g_cvBowExplosionKb.FloatValue;
 
     for (int z = 1; z <= MaxClients; z++)
     {
@@ -639,13 +677,30 @@ void DoBowExplosion(int owner, int launcher, const float pos[VEC3_LEN])
         float zPos[VEC3_LEN];
         GetClientAbsOrigin(z, zPos);
         zPos[AXIS_Z] += 40.0;
-        if (GetVectorDistance(pos, zPos) > radius || !HasBlastLineOfSight(pos, zPos))
+        float dist = GetVectorDistance(pos, zPos);
+        if (dist > radius || !HasBlastLineOfSight(pos, zPos))
         {
             continue;
         }
 
-        SDKHooks_TakeDamage(z, owner, owner, dmg, DMG_BLAST, launcher, NULL_VECTOR, pos);
+        // The push is applied here, not through the damage hook: it must not depend on how TF2 scales
+        // plugin-dealt damage, and a Zombie at the edge of the blast gets half the push of one at its center.
+        if (dmg > 0.0)
+        {
+            g_bInBowBlast = true;
+            SDKHooks_TakeDamage(z, owner, owner, dmg, DMG_BLAST, launcher, NULL_VECTOR, pos);
+            g_bInBowBlast = false;
+        }
+
+        if (kbDmg > 0.0 && IsClientInGame(z) && IsPlayerAlive(z) && RLZE_IsRoundActive())
+        {
+            float falloff = 1.0 - 0.5 * (dist / radius);
+            ApplyZombieKnockback(z, owner, owner, launcher, kbDmg * falloff, DMG_BLAST);
+            TryApplyKnockbackStun(z, owner, kbDmg * falloff * g_cvKbScale.FloatValue);
+        }
     }
+
+    BowJump(owner, pos, radius);
 
     EmitSoundToAll(BOW_EXPLOSION_SND, SOUND_FROM_WORLD, SNDCHAN_AUTO, SNDLEVEL_NORMAL, SND_NOFLAGS, 0.8, SNDPITCH_NORMAL, -1, pos);
 
@@ -661,6 +716,55 @@ void DoBowExplosion(int owner, int launcher, const float pos[VEC3_LEN])
         AcceptEntityInput(fx, "AddOutput");
         AcceptEntityInput(fx, "FireUser1");
     }
+}
+
+// Bow jump: the Survivor Sniper's own arrow exploding next to them pushes them away from the blast,
+// like a rocket / sticky jump. No self-damage.
+void BowJump(int owner, const float pos[VEC3_LEN], float radius)
+{
+    float force = g_cvBowJumpForce.FloatValue;
+    if (force <= 0.0 || !IsClientInGame(owner) || !IsPlayerAlive(owner))
+    {
+        return;
+    }
+
+    float center[VEC3_LEN];
+    float mins[VEC3_LEN];
+    float maxs[VEC3_LEN];
+    GetClientAbsOrigin(owner, center);
+    GetClientMins(owner, mins);
+    GetClientMaxs(owner, maxs);
+    center[AXIS_Z] += (mins[AXIS_Z] + maxs[AXIS_Z]) * 0.5;
+
+    float dist = GetVectorDistance(pos, center);
+    if (dist > radius || !HasBlastLineOfSight(pos, center))
+    {
+        return;
+    }
+
+    float dir[VEC3_LEN];
+    SubtractVectors(center, pos, dir);
+    if (GetVectorLength(dir) < 1.0)
+    {
+        dir[AXIS_X] = 0.0;
+        dir[AXIS_Y] = 0.0;
+        dir[AXIS_Z] = 1.0;
+    }
+    NormalizeVector(dir, dir);
+
+    float push = force * (1.0 - 0.5 * (dist / radius));
+    float vel[VEC3_LEN];
+    GetEntPropVector(owner, Prop_Data, "m_vecVelocity", vel);
+    for (int axis = AXIS_X; axis <= AXIS_Z; axis++)
+    {
+        vel[axis] += dir[axis] * push;
+    }
+    // A floor shot must leave the ground (TeleportEntity alone doesn't unstick a grounded player)
+    if (dir[AXIS_Z] > 0.0 && vel[AXIS_Z] < 260.0)
+    {
+        vel[AXIS_Z] = 260.0;
+    }
+    TeleportEntity(owner, NULL_VECTOR, NULL_VECTOR, vel);
 }
 
 public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast)
@@ -706,6 +810,7 @@ void ResetPlayerLadderState(int client)
     }
 
     g_bOnLadder[client] = false;
+    g_bHasLadderNormal[client] = false;
     g_flLadderDetachUntil[client] = 0.0;
     if (IsClientInGame(client))
     {
@@ -961,6 +1066,7 @@ bool HandleLadderMovement(int client, int buttons)
     bool touchingLadder = IsPlayerTouchingLadder(client, ladderNormal);
     if (!touchingLadder)
     {
+        g_bHasLadderNormal[client] = false;
         if (g_bOnLadder[client])
         {
             g_bOnLadder[client] = false;
@@ -1041,24 +1147,121 @@ bool HandleLadderMovement(int client, int buttons)
         climbSpeed *= -1.0;
     }
 
+    // Climb along the ladder's face instead of straight up. On a slanted (diagonal) ladder a straight-up
+    // climb walks the player off the face (or into it), so they kept detaching / catching and crawled.
+    float climbDir[VEC3_LEN];
+    float plane[VEC3_LEN];
+    climbDir[AXIS_Z] = 1.0;
+    bool slanted = GetLadderPlaneNormal(client, vecForward, plane);
+    if (slanted)
+    {
+        // World up projected onto the ladder plane
+        climbDir[AXIS_X] = -plane[AXIS_X] * plane[AXIS_Z];
+        climbDir[AXIS_Y] = -plane[AXIS_Y] * plane[AXIS_Z];
+        climbDir[AXIS_Z] = 1.0 - plane[AXIS_Z] * plane[AXIS_Z];
+        NormalizeVector(climbDir, climbDir);
+    }
+
+    velocity[AXIS_X] = climbDir[AXIS_X] * climbSpeed;
+    velocity[AXIS_Y] = climbDir[AXIS_Y] * climbSpeed;
+    velocity[AXIS_Z] = climbDir[AXIS_Z] * climbSpeed;
+
+    if (slanted)
+    {
+        // Lean into the face a little so the player stays on it while moving along a slant
+        velocity[AXIS_X] -= plane[AXIS_X] * 20.0;
+        velocity[AXIS_Y] -= plane[AXIS_Y] * 20.0;
+    }
+
     bool strafeLeft = (buttons & IN_MOVELEFT) != 0;
     bool strafeRight = (buttons & IN_MOVERIGHT) != 0;
     if (strafeLeft != strafeRight)
     {
         float strafeSpeed = g_cvLadderStrafe.FloatValue;
         float direction = strafeRight ? 1.0 : -1.0;
-        velocity[AXIS_X] = vecRight[AXIS_X] * strafeSpeed * direction;
-        velocity[AXIS_Y] = vecRight[AXIS_Y] * strafeSpeed * direction;
-    }
-    else
-    {
-        velocity[AXIS_X] *= 0.20;
-        velocity[AXIS_Y] *= 0.20;
+        velocity[AXIS_X] += vecRight[AXIS_X] * strafeSpeed * direction;
+        velocity[AXIS_Y] += vecRight[AXIS_Y] * strafeSpeed * direction;
     }
 
-    velocity[AXIS_Z] = climbSpeed;
     TeleportEntity(client, NULL_VECTOR, NULL_VECTOR, velocity);
     return true;
+}
+
+// The ladder face's normal, only when the face is slanted (a plain vertical ladder needs none).
+// Rays start behind the player: the player's own hull usually overlaps the ladder volume, and a trace
+// that starts inside a brush gives no usable plane. The last good normal is kept while climbing.
+bool GetLadderPlaneNormal(int client, const float vecForward[VEC3_LEN], float plane[VEC3_LEN])
+{
+    float origin[VEC3_LEN];
+    GetClientAbsOrigin(client, origin);
+
+    float heights[3] = { 12.0, 36.0, 60.0 };
+    for (int h = 0; h < sizeof(heights); h++)
+    {
+        float start[VEC3_LEN];
+        float end[VEC3_LEN];
+        for (int axis = AXIS_X; axis <= AXIS_Y; axis++)
+        {
+            start[axis] = origin[axis] - vecForward[axis] * 32.0;
+            end[axis]   = origin[axis] + vecForward[axis] * 48.0;
+        }
+        start[AXIS_Z] = origin[AXIS_Z] + heights[h];
+        end[AXIS_Z]   = start[AXIS_Z];
+
+        float n[VEC3_LEN];
+        if (TraceLadderRay(start, end, origin, n))
+        {
+            g_vLadderNormal[client] = n;
+            g_bHasLadderNormal[client] = true;
+            break;
+        }
+    }
+
+    if (!g_bHasLadderNormal[client])
+    {
+        return false;
+    }
+
+    plane = g_vLadderNormal[client];
+    // Vertical face (nothing to correct), or the ladder's top / bottom cap rather than its face
+    return (FloatAbs(plane[AXIS_Z]) >= 0.05 && FloatAbs(plane[AXIS_Z]) <= 0.75);
+}
+
+bool TraceLadderRay(const float start[VEC3_LEN], const float end[VEC3_LEN], const float origin[VEC3_LEN], float n[VEC3_LEN])
+{
+    Handle trace = TR_TraceRayFilterEx(start, end, CONTENTS_LADDER, RayType_EndPoint, TraceFilter_WorldOnly);
+    bool hit = TR_DidHit(trace) && !TR_StartSolid(trace);
+    if (hit)
+    {
+        TR_GetPlaneNormal(trace, n);
+    }
+    delete trace;
+
+    for (int i = 0; !hit && i < g_iLadderBrushCount; i++)
+    {
+        int brush = EntRefToEntIndex(g_iLadderBrushRef[i]);
+        if (brush == INVALID_ENT_REFERENCE || !IsValidEntity(brush))
+        {
+            continue;
+        }
+
+        float brushPos[VEC3_LEN];
+        GetEntPropVector(brush, Prop_Data, "m_vecAbsOrigin", brushPos);
+        if (GetVectorDistance(origin, brushPos) > 600.0)
+        {
+            continue;
+        }
+
+        Handle tr = TR_ClipRayToEntityEx(start, end, MASK_PLAYERSOLID, RayType_EndPoint, brush);
+        hit = TR_DidHit(tr) && !TR_StartSolid(tr);
+        if (hit)
+        {
+            TR_GetPlaneNormal(tr, n);
+        }
+        delete tr;
+    }
+
+    return hit && GetVectorLength(n) > 0.5;
 }
 
 bool IsPlayerTouchingLadder(int client, float ladderNormal[VEC3_LEN])
@@ -1305,28 +1508,45 @@ public void OnClientTakeDamagePost(int victim,int attacker, int inflictor, float
         return;
     }
 
+    // Bow explosions push in DoBowExplosion instead
+    if (g_bInBowBlast)
+    {
+        return;
+    }
+
     // Soldier Kamikaze: 500 damage would fling Zombies across the map, keep its push small
     float kbDamage = (damagecustom == TF_CUSTOM_TAUNT_GRENADE) ? damage * g_cvKamikazeKbScale.FloatValue : damage;
-    ApplyZombieKnockback(victim, attacker, inflictor, weapon, kbDamage);
+    float pushForce = ApplyZombieKnockback(victim, attacker, inflictor, weapon, kbDamage, damagetype);
+    TryApplyKnockbackStun(victim, attacker, pushForce);
     TryApplyWeaponStun(victim, attacker, weapon, inflictor);
 }
 
-void ApplyZombieKnockback(int victim, int attacker, int inflictor, int weapon, float damage)
+// Returns the push speed it applied (0 = none).
+float ApplyZombieKnockback(int victim, int attacker, int inflictor, int weapon, float damage, int damagetype)
 {
     float srcPos[VEC3_LEN];
     float dstPos[VEC3_LEN];
     GetClientAbsOrigin(victim, dstPos);
     dstPos[AXIS_Z] += 40.0;
 
+    // Push away from the Survivor who fired, not from where the rocket / sticky / grenade went off:
+    // a blast at a Zombie's feet would otherwise push it in a random direction, and a Zombie running
+    // over a sticky trap would be thrown forward, towards the Survivors. Sentries push from the sentry.
     bool isSentry = false;
+    bool fromInflictor = false;
     if (inflictor > MaxClients && IsValidEntity(inflictor))
     {
         char infClass[BUF_MED];
         GetEntityClassname(inflictor, infClass, sizeof(infClass));
-        if (StrContains(infClass, "obj_sentrygun", false) == 0)
+        if (StrContains(infClass, "obj_sentrygun", false) == 0 || StrEqual(infClass, "tf_projectile_sentryrocket", false))
         {
             isSentry = true;
+            fromInflictor = true;
         }
+    }
+
+    if (fromInflictor)
+    {
         GetEntPropVector(inflictor, Prop_Send, "m_vecOrigin", srcPos);
     }
     else
@@ -1341,6 +1561,10 @@ void ApplyZombieKnockback(int victim, int attacker, int inflictor, int weapon, f
 
     float classMult = GetZombieClassKbMultiplier(TF2_GetPlayerClass(victim));
     float wepMult   = GetWeaponKbMultiplier(weapon, isSentry);
+    if ((damagetype & DMG_BLAST) != 0 && !isSentry)
+    {
+        wepMult *= g_cvKbBlastMult.FloatValue;
+    }
     float pushForce = damage * g_cvKbScale.FloatValue * classMult * wepMult;
 
     float curVel[VEC3_LEN];
@@ -1365,12 +1589,35 @@ void ApplyZombieKnockback(int victim, int attacker, int inflictor, int weapon, f
         curVel[AXIS_Y] *= ratio;
     }
 
+    // The pop is the same for every class (no class resist): below ~150 speed the Zombie stays on the
+    // floor and ground friction eats most of the push, which is why it could just walk back in.
     if ((GetEntityFlags(victim) & FL_ONGROUND) != 0 && !isSentry && pushForce > 60.0)
     {
-        curVel[AXIS_Z] = FloatMax(curVel[AXIS_Z], g_cvKbUpwardLift.FloatValue * classMult);
+        curVel[AXIS_Z] = FloatMax(curVel[AXIS_Z], g_cvKbUpwardLift.FloatValue);
     }
 
     TeleportEntity(victim, NULL_VECTOR, NULL_VECTOR, curVel);
+    return pushForce;
+}
+
+// Short slow after a real knockback hit (Otakutf style): the Zombie can't simply run straight back at the
+// Survivors while it is being pushed. Sentries and tiny hits (single pellets far away) don't slow.
+void TryApplyKnockbackStun(int victim, int attacker, float pushForce)
+{
+    float dur = g_cvKbStunTime.FloatValue;
+    float slow = g_cvKbStunSlow.FloatValue;
+    if (dur <= 0.0 || slow <= 0.0 || pushForce <= 60.0 || !IsPlayerAlive(victim))
+    {
+        return;
+    }
+
+    float now = GetGameTime();
+    if (now < g_flNextKbStun[victim])
+    {
+        return;
+    }
+    g_flNextKbStun[victim] = now + 0.1;
+    TF2_StunPlayer(victim, dur, slow, TF_STUNFLAG_SLOWDOWN | TF_STUNFLAG_NOSOUNDOREFFECT, attacker);
 }
 
 float GetZombieClassKbMultiplier(TFClassType cls)

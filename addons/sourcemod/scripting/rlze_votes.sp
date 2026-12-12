@@ -7,13 +7,14 @@
 #undef REQUIRE_PLUGIN
 #include <redline_ze>
 #include <basecomm>
+#include <mapchooser>
 #define REQUIRE_PLUGIN
 
 public Plugin myinfo =
 {
     name        = "[Redline ZE] Player Votes",
     author      = RLZE_AUTHOR,
-    description = "Player-started votes: !voteslay, !votemute, !votegag and !votekick.",
+    description = "Player-started votes (!voteslay, !votemute, !votegag, !votekick), !nomlist and the nomination limit.",
     version     = RLZE_VERSION,
     url         = "https://github.com/redline-ze/ze-plugins"
 };
@@ -49,6 +50,8 @@ ConVar g_cvMinPlayers;
 ConVar g_cvCooldown;
 ConVar g_cvDuration;
 ConVar g_cvKickBanMinutes;
+ConVar g_cvMaxNominations;
+StringMap g_hCvarOriginals;
 
 bool  g_bStockCommand[VOTE_TYPES];
 bool  g_bCommandAdded[VOTE_TYPES];
@@ -79,7 +82,14 @@ public void OnPluginStart()
     g_cvDuration       = CreateConVar("sm_rlze_vote_duration", "20", "How long a player vote stays open, in seconds.", _, true, 5.0, true, 60.0);
     g_cvKickBanMinutes = CreateConVar("sm_rlze_votekick_ban_minutes", "10", "Minutes a vote-kicked player cannot rejoin (0 = they can rejoin at once).", _, true, 0.0, true, 1440.0);
 
+    g_cvMaxNominations = CreateConVar("sm_rlze_max_nominations", "4", "Most maps that can be nominated at once (one per player, so also the most players who can nominate). Sets mapchooser's sm_mapvote_include, so the map vote shows this many maps. 0 = leave mapchooser alone.", _, true, 0.0, true, 6.0);
+
     AutoExecConfig(true, "redline_ze_votes");
+
+    g_hCvarOriginals = new StringMap();
+    g_cvMaxNominations.AddChangeHook(OnMaxNominationsChanged);
+    RegConsoleCmd("sm_nomlist", Command_NomList, "Show the maps nominated for the next map vote.");
+    RegConsoleCmd("sm_noms", Command_NomList, "Show the maps nominated for the next map vote.");
 
     g_hMapMuted    = new StringMap();
     g_hMapGagged   = new StringMap();
@@ -148,6 +158,88 @@ public void OnLibraryRemoved(const char[] name)
     {
         g_bBaseComm = false;
     }
+}
+
+// ========================================================================
+// Nominations: !nomlist and the nomination cap (stock mapchooser / nominations plugins)
+// ========================================================================
+
+// mapchooser refuses a new nomination once sm_mapvote_include maps are nominated, and each player holds
+// at most one (a second one replaces their first), so N maps from N players.
+void ApplyNominationLimit()
+{
+    int max = g_cvMaxNominations.IntValue;
+    if (max <= 0)
+    {
+        RLZE_RestoreConVars(g_hCvarOriginals);
+        return;
+    }
+    if (max < 2)
+    {
+        max = 2; // mapchooser's own minimum
+    }
+
+    char value[BUF_TINY];
+    IntToString(max, value, sizeof(value));
+    RLZE_OverrideConVar(g_hCvarOriginals, "sm_mapvote_include", value);
+}
+
+public void OnConfigsExecuted()
+{
+    ApplyNominationLimit();
+}
+
+public void OnMaxNominationsChanged(ConVar convar, const char[] oldValue, const char[] newValue)
+{
+    ApplyNominationLimit();
+}
+
+public void OnPluginEnd()
+{
+    RLZE_RestoreConVars(g_hCvarOriginals);
+}
+
+public Action Command_NomList(int client, int args)
+{
+    if (!LibraryExists("mapchooser"))
+    {
+        ReplyToCommand(client, "%s Map nominations are not running on this server.", RLZE_CHAT_TAG);
+        return Plugin_Handled;
+    }
+
+    ArrayList maps = new ArrayList(ByteCountToCells(PLATFORM_MAX_PATH));
+    ArrayList owners = new ArrayList();
+    GetNominatedMapList(maps, owners);
+
+    ConVar cvInclude = FindConVar("sm_mapvote_include");
+    int limit = (cvInclude != null) ? cvInclude.IntValue : 0;
+
+    if (maps.Length == 0)
+    {
+        ReplyToCommand(client, "%s No maps nominated yet (0/%d). Type \x07FFD700!nominate\x07EBEBEB to pick one.", RLZE_CHAT_TAG, limit);
+    }
+    else
+    {
+        ReplyToCommand(client, "%s Nominated maps (%d/%d):", RLZE_CHAT_TAG, maps.Length, limit);
+        for (int i = 0; i < maps.Length; i++)
+        {
+            char map[PLATFORM_MAX_PATH];
+            maps.GetString(i, map, sizeof(map));
+            int owner = owners.Get(i);
+            if (owner > 0 && owner <= MaxClients && IsClientInGame(owner))
+            {
+                ReplyToCommand(client, "  \x07FFD700%d. %s \x07EBEBEB(by %N)", i + 1, map, owner);
+            }
+            else
+            {
+                ReplyToCommand(client, "  \x07FFD700%d. %s", i + 1, map);
+            }
+        }
+    }
+
+    delete maps;
+    delete owners;
+    return Plugin_Handled;
 }
 
 public void OnMapStart()

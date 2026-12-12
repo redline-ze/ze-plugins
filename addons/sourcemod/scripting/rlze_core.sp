@@ -44,6 +44,8 @@ ConVar g_cvAlphaSpawnStun;
 ConVar g_cvStripSpawnRooms;
 ConVar g_cvInfectHitsDemo;
 ConVar g_cvInfectHitsSpy;
+ConVar g_cvClassChangeAlpha;
+ConVar g_cvClassChangeZombie;
 
 bool g_bLastHumanDone;
 
@@ -138,6 +140,7 @@ int  g_iLivesUsed[MAXPLAYERS + 1];
 int  g_iZombieMaxHP[MAXPLAYERS + 1];
 bool g_bWasHumanAtOutbreak[MAXPLAYERS + 1];
 int  g_iInfectHits[MAXPLAYERS + 1];      // Zombie Demoman / Spy melee hits this Survivor has taken
+float g_flClassChangeUntil[MAXPLAYERS + 1]; // a fresh Zombie may switch class in place until then (once)
 
 public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max)
 {
@@ -190,6 +193,9 @@ public void OnPluginStart()
     g_cvInfectHitsDemo    = CreateConVar("sm_rlze_infect_hits_demo", "2", "Melee hits from Zombie Demomen a Survivor takes before turning (every other Zombie class infects in one hit).", _, true, 1.0, true, 10.0);
     g_cvInfectHitsSpy     = CreateConVar("sm_rlze_infect_hits_spy", "2", "Melee hits from Zombie Spies a Survivor takes before turning (a backstab always infects at once).", _, true, 1.0, true, 10.0);
 
+    g_cvClassChangeAlpha  = CreateConVar("sm_rlze_class_change_alpha", "20", "Seconds after spawning in which an Alpha Zombie can change class on the spot, once (0 = off).", _, true, 0.0, true, 60.0);
+    g_cvClassChangeZombie = CreateConVar("sm_rlze_class_change_zombie", "5", "Seconds after spawning or turning in which a regular Zombie can change class on the spot, once (0 = off).", _, true, 0.0, true, 60.0);
+
     AutoExecConfig(true, "redline_ze_core");
     UpdateMapEligibility();
     g_hCvarOriginals = new StringMap();
@@ -206,6 +212,8 @@ public void OnPluginStart()
 
     AddCommandListener(Command_JoinTeam, "jointeam");
     AddCommandListener(Command_JoinTeam, "autoteam");
+    AddCommandListener(Command_JoinClass, "joinclass");
+    AddCommandListener(Command_JoinClass, "join_class");
     AddCommandListener(Command_ZombieSuicide, "kill");
     AddCommandListener(Command_ZombieSuicide, "explode");
     AddCommandListener(Command_ZombieSuicide, "spectate");
@@ -496,6 +504,7 @@ void ResetClientState(int client)
     g_iZombieMaxHP[client] = 0;
     g_bWasHumanAtOutbreak[client] = false;
     g_iInfectHits[client] = 0;
+    g_flClassChangeUntil[client] = 0.0;
 }
 
 public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
@@ -777,6 +786,7 @@ void InfectPlayer(int victim, int attacker = 0, bool alpha = false, int humanSna
     SetEntProp(victim, Prop_Send, "m_CollisionGroup", COLLISION_GROUP_PLAYER);
     RequestFrame(Frame_ApplyZombieLoadout, GetClientUserId(victim));
     RequestFrame(Frame_ApplyPlayerScale, GetClientUserId(victim));
+    OpenClassChangeWindow(victim);
 
     EmitSoundToAll("vo/nemesis.mp3", victim, SNDCHAN_VOICE, SNDLEVEL_SCREAMING);
     SendInfectionFade(victim);
@@ -852,6 +862,80 @@ void SendInfectionKillFeed(int victim, int attacker)
         }
     }
     feed.Cancel();
+}
+
+// ========================================================================
+// Zombie class change window: a Zombie that just spawned or turned with a class it doesn't want can
+// switch once, on the spot (no trip back to spawn, no life lost), for a few seconds.
+// ========================================================================
+
+void OpenClassChangeWindow(int client)
+{
+    float secs = g_bIsAlpha[client] ? g_cvClassChangeAlpha.FloatValue : g_cvClassChangeZombie.FloatValue;
+    g_flClassChangeUntil[client] = (secs > 0.0) ? GetGameTime() + secs : 0.0;
+    if (secs > 0.0 && !IsFakeClient(client))
+    {
+        PrintHintText(client, "You can change class for %.0f seconds (once).", secs);
+    }
+}
+
+public Action Command_JoinClass(int client, const char[] command, int argc)
+{
+    if (!IsModEnabled() || !g_bRoundActive || client <= 0 || !IsClientInGame(client) || argc < 1
+        || !IsPlayerAlive(client) || !g_bIsZombie[client] || TF2_GetClientTeam(client) != TFTeam_Red
+        || GetGameTime() > g_flClassChangeUntil[client])
+    {
+        return Plugin_Continue; // stock TF2: the new class applies on the next respawn
+    }
+
+    char arg[BUF_SMALL];
+    GetCmdArg(1, arg, sizeof(arg));
+    TFClassType wanted = TF2_GetClass(arg);
+    if (wanted == TFClass_Unknown || wanted == TF2_GetPlayerClass(client))
+    {
+        return Plugin_Continue;
+    }
+
+    g_flClassChangeUntil[client] = 0.0; // once per spawn
+
+    // Keep the share of health they had, so switching class is no free heal
+    float frac = 1.0;
+    if (g_iZombieMaxHP[client] > 0)
+    {
+        frac = float(GetClientHealth(client)) / float(g_iZombieMaxHP[client]);
+        if (frac > 1.0)
+        {
+            frac = 1.0;
+        }
+    }
+
+    TF2_SetPlayerClass(client, wanted, true, true);
+    TF2_RegeneratePlayer(client);
+
+    DataPack pack = new DataPack();
+    pack.WriteCell(GetClientUserId(client));
+    pack.WriteFloat(frac);
+    RequestFrame(Frame_FinishZombieClassChange, pack);
+    return Plugin_Handled;
+}
+
+public void Frame_FinishZombieClassChange(DataPack pack)
+{
+    pack.Reset();
+    int userid = pack.ReadCell();
+    float frac = pack.ReadFloat();
+    delete pack;
+
+    int client = GetClientOfUserId(userid);
+    if (client <= 0 || !IsClientInGame(client) || !IsPlayerAlive(client) || !g_bIsZombie[client])
+    {
+        return;
+    }
+
+    Frame_ApplyZombieLoadout(userid);
+    ApplyPlayerScale(client);
+    int hp = RoundToCeil(float(g_iZombieMaxHP[client]) * frac);
+    SetEntityHealth(client, (hp < 1) ? 1 : hp);
 }
 
 public void Frame_ApplyTurnStun(DataPack pack)
@@ -1404,6 +1488,7 @@ public void Frame_HandlePlayerSpawn(int userid)
                 }
                 RequestFrame(Frame_ApplyZombieLoadout, userid);
                 ApplyPlayerScale(client);
+                OpenClassChangeWindow(client);
             }
             return;
         }

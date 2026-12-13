@@ -136,7 +136,8 @@ public void OnPluginStart()
     HookEvent("player_team", Event_PlayerTeamPre, EventHookMode_Pre);
 
     g_hTimeRegex     = new Regex("\\b(\\d+)\\s*(?:seconds?|secs?|sec|s)\\b", PCRE_CASELESS);
-    g_hStageWinRegex = new Regex("\\b(?:stage|level|act|map)\\s*\\d*\\s*(?:beaten|completed?|cleared|won)\\b", PCRE_CASELESS);
+    // "won't" is not a win ("Map won't be beaten easily"): \b alone would match before the apostrophe
+    g_hStageWinRegex = new Regex("\\b(?:stage|level|act|map)\\s*\\d*\\s*(?:beaten|completed?|cleared|won(?!'t|\\xE2\\x80\\x99t))\\b", PCRE_CASELESS);
     g_hHudTimerSync  = CreateHudSynchronizer();
 
     g_hProfileIgnoreButtons  = new ArrayList(ByteCountToCells(BUF_MED));
@@ -459,9 +460,9 @@ public void OnProfileCvarChanged(ConVar convar, const char[] oldValue, const cha
 
     char locked[BUF_MED];
     g_hLockedCvarVals.GetString(idx, locked, sizeof(locked));
-    // "10" vs "10.000000" is the same value
-    float lockedNum = StringToFloat(locked);
-    if (StrEqual(newValue, locked) || (lockedNum != 0.0 && FloatAbs(StringToFloat(newValue) - lockedNum) < 0.0001))
+    // "10" vs "10.000000" (or "0" vs "0.0") is the same value
+    if (StrEqual(newValue, locked)
+        || (IsNumericText(locked) && IsNumericText(newValue) && FloatAbs(StringToFloat(newValue) - StringToFloat(locked)) < 0.0001))
     {
         return;
     }
@@ -470,6 +471,30 @@ public void OnProfileCvarChanged(ConVar convar, const char[] oldValue, const cha
     convar.SetString(locked);
     g_bCvarLockBusy = false;
     LogMessage("[Redline ZE] MapProfile keeps %s at %s (something tried to set %s).", name, locked, newValue);
+}
+
+// A plain decimal number such as "0", "-1.5" or "10.000000" (not empty, no letters)
+bool IsNumericText(const char[] text)
+{
+    int i = (text[0] == '-' || text[0] == '+') ? 1 : 0;
+    bool digit = false;
+    bool dot = false;
+    for (; text[i] != '\0'; i++)
+    {
+        if (text[i] >= '0' && text[i] <= '9')
+        {
+            digit = true;
+        }
+        else if (text[i] == '.' && !dot)
+        {
+            dot = true;
+        }
+        else
+        {
+            return false;
+        }
+    }
+    return digit;
 }
 
 void RestoreOverriddenConVars()

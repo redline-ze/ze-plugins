@@ -179,6 +179,7 @@ public void OnClientPutInServer(int client)
 
 public void OnClientDisconnect(int client)
 {
+    RestoreLoosenedBuildings(client);
     g_iVoteTarget[client] = 0;
     g_iMinesLeft[client] = 0;
     g_bMinesGrantedThisRound[client] = false;
@@ -193,6 +194,10 @@ public void OnClientDisconnect(int client)
 public void OnPluginEnd()
 {
     ClearAllMines();
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        RestoreLoosenedBuildings(i);
+    }
 }
 
 public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
@@ -551,7 +556,7 @@ void TrackExistingBuildings()
 
 public void OnClientPreThink(int client)
 {
-    g_iLoosenedCount[client] = 0;
+    RestoreLoosenedBuildings(client); // normally already done by PostThinkPost; never lose a saved group
     if (g_hBuildings.Length == 0 || !g_cvBuildingPassThrough.BoolValue || !IsPlayerAlive(client)
         || TF2_GetClientTeam(client) != TFTeam_Blue || !IsRedlineRound() || RLZE_IsPlayerZombie(client))
     {
@@ -582,6 +587,13 @@ public void OnClientPreThink(int client)
 }
 
 public void OnClientPostThinkPost(int client)
+{
+    RestoreLoosenedBuildings(client);
+}
+
+// Puts back the collision group of every building loosened for this player's think. Also run on
+// disconnect and unload so a building can never stay non-solid if a think was cut short.
+void RestoreLoosenedBuildings(int client)
 {
     for (int n = g_iLoosenedCount[client] - 1; n >= 0; n--)
     {

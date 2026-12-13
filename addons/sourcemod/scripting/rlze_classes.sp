@@ -474,7 +474,8 @@ public Action Timer_DrainSpyCloak(Handle timer)
 }
 
 // ========================================================================
-// 1. Engineer Kit// ========================================================================
+// 1. Engineer Kit
+// ========================================================================
 // 1. Engineer Kit: True Pre-Spawn Mini-Sentry & Live HUD Metal Regen
 // ========================================================================
 
@@ -1439,7 +1440,12 @@ void ShowClassInfo(int client, bool zombie, TFClassType cls, bool automatic)
         AddHumanClassLines(panel, cls);
         panel.DrawText(" ");
         panel.DrawText("All Survivors: shooting Zombies knocks them back.");
-        panel.DrawText("E near a glowing orb grabs a map item, Mouse3 uses it.");
+        // Items are picked up by walking into them; the use key is rlze_items' sm_rlze_item_use_key
+        ConVar cvUseKey = FindConVar("sm_rlze_item_use_key");
+        int useKey = (cvUseKey != null) ? cvUseKey.IntValue : 0;
+        Format(line, sizeof(line), "Walk into a glowing orb to grab a map item, %s (or !item) uses it.",
+            (useKey == 1) ? "R" : ((useKey == 2) ? "Mouse3" : "E"));
+        panel.DrawText(line);
     }
 
     panel.DrawText(" ");

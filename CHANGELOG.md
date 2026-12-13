@@ -4,6 +4,8 @@ Release notes for Redline ZE. The newest release is also summarised in the [READ
 
 ## Unreleased
 
+* **Outside audit follow-ups (Dec 13):**
+  * **Server commands from maps (`rlze_mapbridge`):** `sm_rlze_allow_point_servercmd 1` (the default) now turns `sv_allow_point_servercommand` on only for maps that have a profile in `configs/redline_ze/maps/`, that is maps that went through the porter and its command filter. A ZE map copied onto the server by hand keeps the server's own setting. `2` gives the old behaviour (every ZE/ZM map), `0` never.
 * **Player feedback (`rlze_feedback`, new plugin):** `!suggest <idea>` and `!bug <what went wrong>` (also `!feedback`) send feedback to a Discord channel through a webhook, tagged with the player's name, SteamID (with a profile link), map, round number and time into the round, team, class and, for bugs, a `setpos` line for the player's position. Every message is also saved to `addons/sourcemod/logs/rlze_feedback.log`. Per-player cooldown (`sm_rlze_feedback_cooldown`, 60 s) and per-map cap (`sm_rlze_feedback_max_per_map`, 5), kept across reconnects; admins skip them. Player text can't ping anyone and its Discord formatting is escaped. A chat tip advertises the commands every 3rd round (`sm_rlze_feedback_advert`).
 * The webhook URL lives only on the server in `configs/redline_ze/feedback.cfg` (gitignored; template: `feedback.example.cfg`) and is never printed or logged. `sm_rlze_feedback_test` (root) reloads it and posts a test card.
 * Discord needs the [REST in Pawn](https://github.com/ErikMinekus/sm-ripext) extension (`rip.ext`, 64-bit build included). Without it the plugin still loads and logs locally. Its include files are vendored in `scripting/include/` so CI can compile.

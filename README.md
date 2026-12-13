@@ -142,7 +142,7 @@ Each module auto-generates its own `.cfg` file inside `tf/cfg/sourcemod/` on fir
 | `sm_rlze_button_hit_range` | `108.0` | How close (to the button's nearest edge) a melee swing or shot must be to press a map button. |
 | `sm_rlze_zombie_buttons` | `1` | `1` lets Zombies press map buttons by hitting them too (CS:S ZE behaviour), `0` = Survivors only. A map profile's `human_only_buttons` overrides this. |
 | `sm_rlze_hud_timers` | `1` | Parse map `say` countdowns into up to 3 simultaneous live `⏱` HUD timers. |
-| `sm_rlze_allow_point_servercmd` | `1` | Set `sv_allow_point_servercommand` to `always` on active `ze_*` / `zm_*` maps, restoring `official` otherwise. |
+| `sm_rlze_allow_point_servercmd` | `1` | Set `sv_allow_point_servercommand` to `always` so ported maps can run their HUD timers and messages. `0` = never (the server's own value stays), `1` = only maps that have a profile in `configs/redline_ze/maps/` (they went through the porter, which strips unsafe commands), `2` = every active `ze_*` / `zm_*` map. |
 | `sm_rlze_flashlight` | `1` | Enable the personal `F` / `!fl` / `!flashlight` / `impulse 100` dynamic flashlight. |
 | `sm_rlze_flashlight_range` | `950.0` | Maximum beam endpoint distance in Hammer units. |
 | `sm_rlze_stage_autowin` | `1` | Enable the 6.5-second BLU stage-win fallback after a recognized stage-clear banner. |

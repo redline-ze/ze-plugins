@@ -1011,13 +1011,14 @@ public Action Timer_Maintain(Handle timer)
         }
 
         GetClientAbsOrigin(owner, g_vItemLastPos[i]);
+        int lockState = LearnItemCooldown(i, now);
 
         // Own HUD channel (left side) so it never fights the bottom-of-screen boss / breakable HP hints.
         // Redrawn every ~1 s and held 2 s: the old 1.3 s hold could run out between two 0.5 s ticks.
         if (now >= g_flNextHint[owner])
         {
             g_flNextHint[owner] = now + 0.9;
-            ShowItemHud(owner, i, now);
+            ShowItemHud(owner, i, now, lockState);
         }
     }
     return Plugin_Continue;
@@ -1053,7 +1054,34 @@ int GetItemLockState(int idx)
     return (found > 0) ? 1 : -1;
 }
 
-void ShowItemHud(int owner, int i, float now)
+// Learns the map's own cooldown for an item: the time from use until the map unlocks its button.
+// Runs every tick for every held item (not only on HUD redraws, which skip a second held item).
+// Returns GetItemLockState().
+int LearnItemCooldown(int i, float now)
+{
+    if (!g_bItemAbility[i])
+    {
+        return 0;
+    }
+    int state = GetItemLockState(i);
+    bool locked = (state == 1);
+    if (locked && g_flItemUsedAt[i] > 0.0)
+    {
+        g_bItemSawLock[i] = true;
+    }
+    else if (!locked && g_bItemSawLock[i])
+    {
+        // The map just unlocked it (or removed it): that's how long its cooldown is (kept for the map)
+        if (state == 0)
+        {
+            g_flItemMapCooldown[i] = now - g_flItemUsedAt[i];
+        }
+        g_bItemSawLock[i] = false;
+    }
+    return state;
+}
+
+void ShowItemHud(int owner, int i, float now, int lockState)
 {
     if (!g_bItemAbility[i])
     {
@@ -1062,18 +1090,7 @@ void ShowItemHud(int owner, int i, float now)
         return;
     }
 
-    bool locked = (GetItemLockState(i) == 1);
-    if (locked && g_flItemUsedAt[i] > 0.0)
-    {
-        g_bItemSawLock[i] = true;
-    }
-    else if (!locked && g_bItemSawLock[i])
-    {
-        // The map just unlocked it: that's how long its cooldown is (kept for the rest of the map)
-        g_flItemMapCooldown[i] = now - g_flItemUsedAt[i];
-        g_bItemSawLock[i] = false;
-    }
-
+    bool locked = (lockState == 1);
     float remain = g_flItemReadyAt[i] - now;
     if (locked && g_flItemMapCooldown[i] > 0.0 && g_flItemUsedAt[i] > 0.0)
     {
@@ -1094,6 +1111,12 @@ void ShowItemHud(int owner, int i, float now)
         // Locked with no known time yet (first use on this map, or a stage gate)
         SetHudTextParams(0.015, 0.42, ITEM_HUD_HOLD, 255, 90, 90, 255, 0, 0.0, 0.0, 0.0);
         ShowSyncHudText(owner, g_hItemHud, "ITEM: %s\nRECHARGING...   !drop to drop", g_sItemDisplay[i]);
+    }
+    else if (lockState == -1 && g_flItemUsedAt[i] > 0.0)
+    {
+        // Used, and the map removed its button: a one-shot item (or its stage ended)
+        SetHudTextParams(0.015, 0.42, ITEM_HUD_HOLD, 160, 160, 160, 255, 0, 0.0, 0.0, 0.0);
+        ShowSyncHudText(owner, g_hItemHud, "ITEM: %s\nUSED   !drop to drop", g_sItemDisplay[i]);
     }
     else
     {

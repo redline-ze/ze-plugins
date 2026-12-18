@@ -75,6 +75,8 @@ Handle g_hVoteHudTimer;
 Handle g_hVoteHud;
 float g_flNextAnyVote;      // game time the next player vote may start (sm_rlze_vote_global_cooldown)
 int  g_iVoteHumans;         // human players when the vote started: the min-Yes count is taken from this
+bool g_bMapVoteStartHooked;  // our change hook sits on mapchooser's sm_mapvote_start
+bool g_bMapVoteStartBusy;    // set while we write sm_mapvote_start ourselves, so the lock lets it through
 
 // SteamID -> punishment, kept for the map (mute/gag) or until a time (kick)
 StringMap g_hMapMuted;
@@ -178,6 +180,10 @@ public void OnLibraryRemoved(const char[] name)
     {
         g_bBaseComm = false;
     }
+    else if (StrEqual(name, "mapchooser"))
+    {
+        g_bMapVoteStartHooked = false; // its sm_mapvote_start goes with it; hook the new one on reload
+    }
 }
 
 // ========================================================================
@@ -207,18 +213,46 @@ void ApplyNominationLimit()
 }
 
 // mapchooser starts the end-of-map vote this many minutes before mp_timelimit runs out
+// mapchooser runs cfg/sourcemod/mapchooser.cfg on every map (putting its own value back) and reads
+// sm_mapvote_start once, in its own OnConfigsExecuted. So the value is locked: a change hook puts ours
+// back the moment anything else sets it, before mapchooser arms its vote timer.
 void ApplyMapVoteStart()
 {
+    ConVar cv = FindConVar("sm_mapvote_start");
     int minutes = g_cvMapVoteStart.IntValue;
     if (minutes <= 0)
     {
+        if (cv != null && g_bMapVoteStartHooked)
+        {
+            cv.RemoveChangeHook(OnMapVoteStartChanged);
+            g_bMapVoteStartHooked = false;
+        }
         RLZE_RestoreConVar(g_hCvarOriginals, "sm_mapvote_start");
         return;
     }
 
     char value[BUF_TINY];
     IntToString(minutes, value, sizeof(value));
+    g_bMapVoteStartBusy = true;
     RLZE_OverrideConVar(g_hCvarOriginals, "sm_mapvote_start", value);
+    g_bMapVoteStartBusy = false;
+    if (cv != null && !g_bMapVoteStartHooked)
+    {
+        cv.AddChangeHook(OnMapVoteStartChanged);
+        g_bMapVoteStartHooked = true;
+    }
+}
+
+public void OnMapVoteStartChanged(ConVar convar, const char[] oldValue, const char[] newValue)
+{
+    int minutes = g_cvMapVoteStart.IntValue;
+    if (g_bMapVoteStartBusy || minutes <= 0 || RoundToFloor(StringToFloat(newValue)) == minutes)
+    {
+        return;
+    }
+    g_bMapVoteStartBusy = true;
+    convar.IntValue = minutes;
+    g_bMapVoteStartBusy = false;
 }
 
 public void OnConfigsExecuted()
@@ -233,6 +267,7 @@ public void OnMaxNominationsChanged(ConVar convar, const char[] oldValue, const 
 
 public void OnPluginEnd()
 {
+    g_bMapVoteStartBusy = true; // let the restore through the sm_mapvote_start lock
     RLZE_RestoreConVars(g_hCvarOriginals);
     LiftVotePunishments();
 }
@@ -429,6 +464,12 @@ public Action Listener_VoteCommand(int client, const char[] command, int argc)
     if (CallerCooldownLeft(client) > 0)
     {
         PrintToChat(client, "%s \x07EBEBEBYou can start another vote in %ds.", RLZE_CHAT_TAG, CallerCooldownLeft(client));
+        return Plugin_Handled;
+    }
+    float anyLeft = g_flNextAnyVote - GetGameTime();
+    if (anyLeft > 0.0)
+    {
+        PrintToChat(client, "%s \x07EBEBEBA new vote can start in %ds.", RLZE_CHAT_TAG, RoundToCeil(anyLeft));
         return Plugin_Handled;
     }
 

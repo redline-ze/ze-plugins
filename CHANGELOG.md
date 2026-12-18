@@ -19,6 +19,12 @@ Release notes for Redline ZE. The newest release is also summarised in the [READ
     * **Core reload (`rlze_core`):** A mid-round reload takes the live round timer back, so `RLZE_GetRoundTimeLeft` / `!roundtime` and the timer's end hook work again.
     * **Item HUD (`rlze_items`):** Dropping an item forgets a half-timed map cooldown, so the next holder doesn't see a too-long countdown.
     * **Feedback (`rlze_feedback`):** The player name in the Discord report gets the same zero-width / bidi cleaning as the report text.
+    * **Map vote timing (`rlze_votes`):** `sm_rlze_mapvote_start_minutes` now holds: mapchooser runs its own `mapchooser.cfg` on every map, which used to put `sm_mapvote_start` back before mapchooser read it. A starting vote is also refused before the menu opens while the 60-second gap after the last vote runs.
+    * **Round restarts (`rlze_core`):** The free-roam restarts (no Survivor left, enough players joined) and the last-resort restart after a stuck round end use `mp_restartround`, which keeps team scores and the round count; `mp_restartgame` is only the fallback.
+    * **Class menu (`rlze_core`):** Also opens for a player put on BLU before the first infection.
+    * **Item HUD (`rlze_items`):** A used item whose button the map removed shows "USED" instead of "READY". The map's cooldown is now timed for every held item, not only the first one a player holds.
+    * **No-build zones (`rlze_classes`):** Re-placing a carried building near a teleport exit removes it without refunding metal (none was spent).
+    * **Fists (`rlze_core`):** The Fists swapped in for a max-health-drain melee are marked like the other given weapons, so other players see them.
 
 * **Map credits (README):** New Map Credits section naming the original author of each ported map, with the unknown ones marked.
 * **Third audit follow-ups (Dec 15, three reviews compared):**

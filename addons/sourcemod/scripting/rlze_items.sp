@@ -757,6 +757,9 @@ void DropItem(int idx)
 
     g_iItemLastDropper[idx] = g_iItemOwner[idx];
     g_iItemOwner[idx] = 0;
+    // The lock is only watched while someone holds the item: if the map unlocks it on the ground,
+    // the next holder must not time the whole gap as the map's cooldown
+    g_bItemSawLock[idx] = false;
     // Short delay before anyone can grab it again: drop / re-grab spam would replay the map's pickup
     // relay (effects, announcements, sometimes the map's own item resets) every time.
     g_flItemPickupAt[idx] = GetGameTime() + ITEM_REPICKUP_DELAY;

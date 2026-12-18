@@ -250,7 +250,7 @@ Each module auto-generates its own `.cfg` file inside `tf/cfg/sourcemod/` on fir
 | `sm_rlze_vote_min_players` | `4` | Minimum human players before player votes can start. |
 | `sm_rlze_vote_cooldown` | `1800` | Seconds between votes started by the same player (30 minutes). |
 | `sm_rlze_vote_duration` | `20` | How long a vote stays open. |
-| `sm_rlze_vote_target_cooldown` | `1800` | Seconds after a vote against a player before anyone can start another vote against that player (30 minutes). |
+| `sm_rlze_vote_target_cooldown` | `1800` | Seconds after a vote against a player before anyone can start another vote of the same type against that player (30 minutes). |
 | `sm_rlze_vote_global_cooldown` | `60` | Seconds after a player vote ends before the next one can start. |
 | `sm_rlze_mapvote_start_minutes` | `5` | Minutes before the time limit that mapchooser's end-of-map vote starts (sets `sm_mapvote_start`; `0` = leave it alone). |
 | `sm_rlze_votekick_ban_minutes` | `10` | Minutes a vote-kicked player cannot rejoin (`0` = no block). |

@@ -269,6 +269,19 @@ void RebuildRoundStateAfterReload()
     }
 
     g_bRoundActive = true;
+
+    // Take the live round timer back, so the round-time natives and its OnFinished hook work again
+    int timerEnt = FindEntityByClassname(-1, "team_round_timer");
+    if (timerEnt != -1)
+    {
+        g_iRoundTimerRef = EntIndexToEntRef(timerEnt);
+        if (g_iHookedTimerRef != g_iRoundTimerRef)
+        {
+            HookSingleEntityOutput(timerEnt, "OnFinished", OnRoundTimerFinished, false);
+            g_iHookedTimerRef = g_iRoundTimerRef;
+        }
+    }
+
     int zombies = 0;
     for (int i = 1; i <= MaxClients; i++)
     {
@@ -1956,6 +1969,11 @@ public Action Command_JoinTeam(int client, const char[] command, int argc)
         if (TF2_GetClientTeam(client) != TFTeam_Blue)
         {
             ChangeClientTeam(client, view_as<int>(TFTeam_Blue));
+            if (TF2_GetPlayerClass(client) == TFClass_Unknown)
+            {
+                // The stock jointeam would open the class menu; it was blocked, so open it here
+                ShowVGUIPanel(client, "class_blue");
+            }
             if (g_bRoundActive)
             {
                 g_bWasHumanAtOutbreak[client] = true;

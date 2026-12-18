@@ -74,13 +74,14 @@ float g_flVoteEndsAt;
 Handle g_hVoteHudTimer;
 Handle g_hVoteHud;
 float g_flNextAnyVote;      // game time the next player vote may start (sm_rlze_vote_global_cooldown)
+int  g_iVoteHumans;         // human players when the vote started: the min-Yes count is taken from this
 
 // SteamID -> punishment, kept for the map (mute/gag) or until a time (kick)
 StringMap g_hMapMuted;
 StringMap g_hMapGagged;
 StringMap g_hKickedUntil;
 StringMap g_hNextVoteAt;    // SteamID -> unix time the player may start a vote again (survives retry)
-StringMap g_hTargetFreeAt;  // SteamID -> unix time a new vote may name this player again (survives retry)
+StringMap g_hTargetFreeAt;  // "SteamID:type" -> unix time a new vote of that type may name this player again
 
 bool g_bBaseComm;
 
@@ -425,6 +426,12 @@ public Action Listener_VoteCommand(int client, const char[] command, int argc)
         return Plugin_Handled;
     }
 
+    if (CallerCooldownLeft(client) > 0)
+    {
+        PrintToChat(client, "%s \x07EBEBEBYou can start another vote in %ds.", RLZE_CHAT_TAG, CallerCooldownLeft(client));
+        return Plugin_Handled;
+    }
+
     if (argc < 1)
     {
         ShowTargetMenu(client, type);
@@ -503,12 +510,12 @@ bool CanVoteAgainst(int client, int target, int type, bool quiet)
     {
         return false;
     }
-    int waitTarget = TargetCooldownLeft(target);
+    int waitTarget = TargetCooldownLeft(target, type);
     if (waitTarget > 0)
     {
         if (!quiet)
         {
-            PrintToChat(client, "%s \x07EBEBEBA vote against %N can start again in %ds.", RLZE_CHAT_TAG, target, waitTarget);
+            PrintToChat(client, "%s \x07EBEBEBA vote to %s %N can start again in %ds.", RLZE_CHAT_TAG, g_sVerb[type], target, waitTarget);
         }
         return false;
     }
@@ -626,8 +633,12 @@ void TryStartVote(int client, int target, int type)
     }
     else if (g_cvTargetCooldown.IntValue > 0)
     {
-        g_hTargetFreeAt.SetValue(g_sVoteTargetAuth, GetTime() + g_cvTargetCooldown.IntValue);
+        // Per vote type: a failed slay vote must not shield the player from a kick / mute vote
+        char key[BUF_MED];
+        FormatEx(key, sizeof(key), "%s:%d", g_sVoteTargetAuth, type);
+        g_hTargetFreeAt.SetValue(key, GetTime() + g_cvTargetCooldown.IntValue);
     }
+    g_iVoteHumans = humans;
 
     // "No vote" (abstain) is option 1, so mashing the first key while the vote pops up counts for neither side
     Menu vote = new Menu(MenuHandler_Vote, MENU_ACTIONS_ALL);
@@ -716,7 +727,8 @@ public void VoteResult(Menu menu, int num_votes, int num_clients, const int[][] 
         return;
     }
 
-    int humans = CountHumans();
+    // From the count when the vote started, so players leaving mid-vote can't lower the bar
+    int humans = g_iVoteHumans;
     int needYes = RoundToCeil(float(humans) * g_cvMinYes.FloatValue);
     if (needYes < 2)
     {
@@ -740,6 +752,13 @@ void ApplyVoteResult(int type)
 {
     int target = GetClientOfUserId(g_iVoteTargetUserId);
     int caller = GetClientOfUserId(g_iVoteCallerUserId);
+
+    // Immunity is checked again: the target may have become an admin while the vote ran
+    if (target > 0 && IsClientInGame(target) && IsImmuneNow(caller, target))
+    {
+        PrintToChatAll("%s \x0766CCFF%s \x07EBEBEBis immune to player votes now. Nothing was done.", RLZE_CHAT_TAG, g_sVoteTargetName);
+        return;
+    }
 
     // A muted / gagged / kicked player who left still gets it on return
     if (g_sVoteTargetAuth[0] != '\0')
@@ -856,11 +875,17 @@ public Action OnClientSayCommand(int client, const char[] command, const char[] 
 // Live vote box: Yes / No so far and seconds left, for everyone while a player vote runs
 // ========================================================================
 
-int TargetCooldownLeft(int target)
+int TargetCooldownLeft(int target, int type)
 {
     char auth[BUF_MED];
+    if (!GetClientAuthId(target, AuthId_Steam2, auth, sizeof(auth)))
+    {
+        return 0;
+    }
+    char key[BUF_MED];
+    FormatEx(key, sizeof(key), "%s:%d", auth, type);
     int freeAt;
-    if (!GetClientAuthId(target, AuthId_Steam2, auth, sizeof(auth)) || !g_hTargetFreeAt.GetValue(auth, freeAt))
+    if (!g_hTargetFreeAt.GetValue(key, freeAt))
     {
         return 0;
     }
@@ -929,4 +954,21 @@ void RefreshVoteHud()
             ShowSyncHudText(i, g_hVoteHud, "VOTE: %s %s?\nYes: %d   No: %d   Abstain: %d\n%ds left", g_sVerb[g_iVoteType], g_sVoteTargetName, g_iLiveYes, g_iLiveNo, g_iLiveAbstain, left);
         }
     }
+}
+
+int CallerCooldownLeft(int client)
+{
+    float left = g_flNextVote[client] - GetGameTime();
+    return (left > 0.0) ? RoundToCeil(left) : 0;
+}
+
+bool IsImmuneNow(int caller, int target)
+{
+    if (caller > 0 && IsClientInGame(caller))
+    {
+        return !CanUserTarget(caller, target);
+    }
+    // The caller left: any admin immunity protects the target
+    AdminId admin = GetUserAdmin(target);
+    return admin != INVALID_ADMIN_ID && admin.ImmunityLevel > 0;
 }

@@ -4,6 +4,16 @@ Release notes for Redline ZE. The newest release is also summarised in the [READ
 
 ## Unreleased
 
+* **Playtest 5 fixes (Dec 18):**
+  * **Blocked map buttons (profiles, porter):** The porter guessed "admin buttons" from words like `nuke`, `stage` and `level`, so real buttons were put in `ignore_buttons` and could never be pressed: the finale buttons on ze_italy_town (`button_nuke`) and ze_office_nightmare (`nukebutton`), and 6 progression buttons on ze_facility (`stage1_*`). Rounds softlocked there. Removed from the 3 profiles; the porter now only guesses `admin`, `zm_mode` and `killall` (new unit test).
+  * **Item HUD (`rlze_items`):** Shows `RECHARGING...` while the map has the item's button locked, instead of `READY`. The map's own cooldown is measured on the first use and counted down (`COOLDOWN: Ns`) from then on, for the rest of the map. The HUD is redrawn every second and held 2 s, so it no longer blinks out between redraws (the old 1.3 s hold could run out before the next 0.5 s tick). The map timer HUD (`rlze_mapbridge`) is held 1.5 s for the same reason.
+  * **Force-a-Nature (`rlze_combat`):** `sm_rlze_fon_boost_scale` now defaults to `1.0` (stock TF2 air push); the class info line about it only shows when it is set lower. The Festive Force-a-Nature gets the same 1.4x knockback on Zombies as the normal one.
+  * **Map vote (`rlze_votes`):** New `sm_rlze_mapvote_start_minutes` (default `5`) sets mapchooser's `sm_mapvote_start`, so the end-of-map vote starts 5 minutes before the time limit.
+  * **Waiting for players (`rlze_core`):** During TF2's map-start "Waiting for players" and our 1-player free-roam, any team pick puts the player on BLU and a RED spawn is moved to BLU. Free-roam used to turn a player who joined then into a Zombie.
+  * **Solo free-roam death (`rlze_core`):** When no Survivor is left alive in free-roam, the round restarts after 3 seconds (map reset) instead of respawning the player in the same round.
+  * **Ladders (`rlze_combat`):** A ladder only grabs a player who moves into it (or drops onto it with no keys held). Walking or bunny-hopping past one used to snap the player's speed (a small push), and holding jump on first contact threw them off it.
+  * **Player votes (`rlze_votes`):** "No" is now option 1, so mashing the first key isn't a Yes. While a vote runs, everyone sees a box at the top left with the Yes / No count so far and the seconds left. New cooldowns: `sm_rlze_vote_target_cooldown` (default `300`) before anyone can start another vote against the same player, and `sm_rlze_vote_global_cooldown` (default `60`) after any player vote ends.
+
 * **Map credits (README):** New Map Credits section naming the original author of each ported map, with the unknown ones marked.
 * **Third audit follow-ups (Dec 15, three reviews compared):**
   * **Team menu (`rlze_core`):** After the outbreak, a living Survivor who opens the team menu (picking BLU again or Random) stays a Survivor. It used to turn them into a Zombie on the spot.

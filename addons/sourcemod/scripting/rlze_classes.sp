@@ -1501,7 +1501,10 @@ void AddHumanClassLines(Panel panel, TFClassType cls)
         {
             AddInfoLine(panel, "- You run at %d%% of normal Scout speed.", RoundToNearest(GetCvarFloat("sm_rlze_scout_speed_scale", 0.85) * 100.0));
             AddInfoLine(panel, "- Only The Atomizer gives a mid-air jump.");
-            AddInfoLine(panel, "- Force-a-Nature self-push in the air is reduced.");
+            if (GetCvarFloat("sm_rlze_fon_boost_scale", 1.0) < 0.999)
+            {
+                AddInfoLine(panel, "- Force-a-Nature self-push in the air is reduced.");
+            }
         }
         case TFClass_Soldier:
         {

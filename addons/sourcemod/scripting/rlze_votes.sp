@@ -51,6 +51,9 @@ ConVar g_cvCooldown;
 ConVar g_cvDuration;
 ConVar g_cvKickBanMinutes;
 ConVar g_cvMaxNominations;
+ConVar g_cvMapVoteStart;
+ConVar g_cvTargetCooldown;
+ConVar g_cvGlobalCooldown;
 StringMap g_hCvarOriginals;
 
 bool  g_bStockCommand[VOTE_TYPES];
@@ -64,12 +67,19 @@ int  g_iVoteTargetUserId;
 int  g_iVoteCallerUserId;
 char g_sVoteTargetName[MAX_NAME_LENGTH];
 char g_sVoteTargetAuth[BUF_MED];
+int  g_iLiveYes;
+int  g_iLiveNo;
+float g_flVoteEndsAt;
+Handle g_hVoteHudTimer;
+Handle g_hVoteHud;
+float g_flNextAnyVote;      // game time the next player vote may start (sm_rlze_vote_global_cooldown)
 
 // SteamID -> punishment, kept for the map (mute/gag) or until a time (kick)
 StringMap g_hMapMuted;
 StringMap g_hMapGagged;
 StringMap g_hKickedUntil;
 StringMap g_hNextVoteAt;    // SteamID -> unix time the player may start a vote again (survives retry)
+StringMap g_hTargetFreeAt;  // SteamID -> unix time a new vote may name this player again (survives retry)
 
 bool g_bBaseComm;
 
@@ -83,12 +93,17 @@ public void OnPluginStart()
     g_cvDuration       = CreateConVar("sm_rlze_vote_duration", "20", "How long a player vote stays open, in seconds.", _, true, 5.0, true, 60.0);
     g_cvKickBanMinutes = CreateConVar("sm_rlze_votekick_ban_minutes", "10", "Minutes a vote-kicked player cannot rejoin (0 = they can rejoin at once).", _, true, 0.0, true, 1440.0);
 
+    g_cvTargetCooldown = CreateConVar("sm_rlze_vote_target_cooldown", "300", "Seconds after a vote against a player (passed or not) before anyone can start another vote against that same player.", _, true, 0.0, true, 3600.0);
+    g_cvGlobalCooldown = CreateConVar("sm_rlze_vote_global_cooldown", "60", "Seconds after a player vote ends before anyone can start the next one.", _, true, 0.0, true, 3600.0);
+    g_cvMapVoteStart   = CreateConVar("sm_rlze_mapvote_start_minutes", "5", "Minutes before the map's time limit runs out that the end-of-map vote starts. Sets mapchooser's sm_mapvote_start. 0 = leave mapchooser alone.", _, true, 0.0, true, 30.0);
     g_cvMaxNominations = CreateConVar("sm_rlze_max_nominations", "4", "Most maps that can be nominated at once (one per player, so also the most players who can nominate). Sets mapchooser's sm_mapvote_include, so the map vote shows this many maps. 0 = leave mapchooser alone.", _, true, 0.0, true, 6.0);
 
     AutoExecConfig(true, "redline_ze_votes");
 
     g_hCvarOriginals = new StringMap();
     g_cvMaxNominations.AddChangeHook(OnMaxNominationsChanged);
+    g_cvMapVoteStart.AddChangeHook(OnMaxNominationsChanged);
+    g_hVoteHud = CreateHudSynchronizer();
     RegConsoleCmd("sm_nomlist", Command_NomList, "Show the maps nominated for the next map vote.");
     RegConsoleCmd("sm_noms", Command_NomList, "Show the maps nominated for the next map vote.");
 
@@ -96,6 +111,7 @@ public void OnPluginStart()
     g_hMapGagged   = new StringMap();
     g_hKickedUntil = new StringMap();
     g_hNextVoteAt  = new StringMap();
+    g_hTargetFreeAt = new StringMap();
 
     for (int t = 0; t < VOTE_TYPES; t++)
     {
@@ -170,10 +186,12 @@ public void OnLibraryRemoved(const char[] name)
 // at most one (a second one replaces their first), so N maps from N players.
 void ApplyNominationLimit()
 {
+    ApplyMapVoteStart();
+
     int max = g_cvMaxNominations.IntValue;
     if (max <= 0)
     {
-        RLZE_RestoreConVars(g_hCvarOriginals);
+        RLZE_RestoreConVar(g_hCvarOriginals, "sm_mapvote_include");
         return;
     }
     if (max < 2)
@@ -184,6 +202,21 @@ void ApplyNominationLimit()
     char value[BUF_TINY];
     IntToString(max, value, sizeof(value));
     RLZE_OverrideConVar(g_hCvarOriginals, "sm_mapvote_include", value);
+}
+
+// mapchooser starts the end-of-map vote this many minutes before mp_timelimit runs out
+void ApplyMapVoteStart()
+{
+    int minutes = g_cvMapVoteStart.IntValue;
+    if (minutes <= 0)
+    {
+        RLZE_RestoreConVar(g_hCvarOriginals, "sm_mapvote_start");
+        return;
+    }
+
+    char value[BUF_TINY];
+    IntToString(minutes, value, sizeof(value));
+    RLZE_OverrideConVar(g_hCvarOriginals, "sm_mapvote_start", value);
 }
 
 public void OnConfigsExecuted()
@@ -250,6 +283,8 @@ public void OnMapStart()
     g_hMapMuted.Clear();
     g_hMapGagged.Clear();
     g_iVoteType = -1;
+    g_flNextAnyVote = 0.0;
+    g_hVoteHudTimer = null; // TIMER_FLAG_NO_MAPCHANGE timers are already gone
 }
 
 // Vote mutes / gags last one map: take them off before the records that identify them are cleared
@@ -467,6 +502,15 @@ bool CanVoteAgainst(int client, int target, int type, bool quiet)
     {
         return false;
     }
+    int waitTarget = TargetCooldownLeft(target);
+    if (waitTarget > 0)
+    {
+        if (!quiet)
+        {
+            PrintToChat(client, "%s \x07EBEBEBA vote against %N can start again in %ds.", RLZE_CHAT_TAG, target, waitTarget);
+        }
+        return false;
+    }
     return true;
 }
 
@@ -544,13 +588,21 @@ void TryStartVote(int client, int target, int type)
     }
 
     int delay = CheckVoteDelay();
+    float now = GetGameTime();
+    if (now < g_flNextAnyVote)
+    {
+        int ours = RoundToCeil(g_flNextAnyVote - now);
+        if (ours > delay)
+        {
+            delay = ours;
+        }
+    }
     if (delay > 0)
     {
         PrintToChat(client, "%s \x07EBEBEBA new vote can start in %ds.", RLZE_CHAT_TAG, delay);
         return;
     }
 
-    float now = GetGameTime();
     if (now < g_flNextVote[client])
     {
         PrintToChat(client, "%s \x07EBEBEBYou can start another vote in %ds.", RLZE_CHAT_TAG, RoundToCeil(g_flNextVote[client] - now));
@@ -571,14 +623,20 @@ void TryStartVote(int client, int target, int type)
     {
         g_sVoteTargetAuth[0] = '\0';
     }
+    else if (g_cvTargetCooldown.IntValue > 0)
+    {
+        g_hTargetFreeAt.SetValue(g_sVoteTargetAuth, GetTime() + g_cvTargetCooldown.IntValue);
+    }
 
+    // "No" is option 1, so mashing the first key while the vote pops up doesn't count as a Yes
     Menu vote = new Menu(MenuHandler_Vote, MENU_ACTIONS_ALL);
     vote.SetTitle("Vote to %s %s?\n(started by %N)", g_sVerb[type], g_sVoteTargetName, client);
-    vote.AddItem("yes", "Yes");
     vote.AddItem("no", "No");
+    vote.AddItem("yes", "Yes");
     vote.ExitButton = false;
     vote.VoteResultCallback = VoteResult;
     vote.DisplayVoteToAll(g_cvDuration.IntValue);
+    StartVoteHud();
 
     PrintToChatAll("%s \x0766CCFF%N \x07EBEBEBstarted a vote to \x07FFD700%s \x0766CCFF%s\x07EBEBEB.", RLZE_CHAT_TAG, client, g_sVerb[type], g_sVoteTargetName);
     LogAction(client, target, "\"%L\" started a vote to %s \"%L\"", client, g_sVerb[type], target);
@@ -592,7 +650,23 @@ public int MenuHandler_Vote(Menu menu, MenuAction action, int param1, int param2
 {
     if (action == MenuAction_End)
     {
+        StopVoteHud();
         delete menu;
+    }
+    else if (action == MenuAction_Select)
+    {
+        // A vote menu's Select is one player's vote (one each, they can't change it)
+        char info[BUF_TINY];
+        menu.GetItem(param2, info, sizeof(info));
+        if (StrEqual(info, "yes"))
+        {
+            g_iLiveYes++;
+        }
+        else
+        {
+            g_iLiveNo++;
+        }
+        RefreshVoteHud();
     }
     else if (action == MenuAction_VoteCancel)
     {
@@ -763,4 +837,82 @@ public Action OnClientSayCommand(int client, const char[] command, const char[] 
         return Plugin_Stop;
     }
     return Plugin_Continue;
+}
+
+// ========================================================================
+// Live vote box: Yes / No so far and seconds left, for everyone while a player vote runs
+// ========================================================================
+
+int TargetCooldownLeft(int target)
+{
+    char auth[BUF_MED];
+    int freeAt;
+    if (!GetClientAuthId(target, AuthId_Steam2, auth, sizeof(auth)) || !g_hTargetFreeAt.GetValue(auth, freeAt))
+    {
+        return 0;
+    }
+    int left = freeAt - GetTime();
+    return (left > 0) ? left : 0;
+}
+
+void StartVoteHud()
+{
+    StopVoteHud();
+    g_iLiveYes = 0;
+    g_iLiveNo = 0;
+    g_flVoteEndsAt = GetGameTime() + g_cvDuration.FloatValue;
+    g_hVoteHudTimer = CreateTimer(1.0, Timer_VoteHud, _, TIMER_REPEAT | TIMER_FLAG_NO_MAPCHANGE);
+    RefreshVoteHud();
+}
+
+void StopVoteHud()
+{
+    if (g_hVoteHudTimer != null)
+    {
+        KillTimer(g_hVoteHudTimer);
+        g_hVoteHudTimer = null;
+        for (int i = 1; i <= MaxClients; i++)
+        {
+            if (IsClientInGame(i) && !IsFakeClient(i))
+            {
+                ClearSyncHud(i, g_hVoteHud);
+            }
+        }
+    }
+    g_flNextAnyVote = GetGameTime() + g_cvGlobalCooldown.FloatValue;
+}
+
+public Action Timer_VoteHud(Handle timer)
+{
+    if (g_iVoteType < 0)
+    {
+        g_hVoteHudTimer = null;
+        return Plugin_Stop;
+    }
+    RefreshVoteHud();
+    return Plugin_Continue;
+}
+
+void RefreshVoteHud()
+{
+    if (g_iVoteType < 0)
+    {
+        return;
+    }
+
+    int left = RoundToCeil(g_flVoteEndsAt - GetGameTime());
+    if (left < 0)
+    {
+        left = 0;
+    }
+
+    // Top left, clear of the vote menu (left middle) and the item HUD (left, lower)
+    SetHudTextParams(0.015, 0.08, 1.5, 255, 220, 60, 255, 0, 0.0, 0.0, 0.0);
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (IsClientInGame(i) && !IsFakeClient(i))
+        {
+            ShowSyncHudText(i, g_hVoteHud, "VOTE: %s %s?\nYes: %d   No: %d\n%ds left", g_sVerb[g_iVoteType], g_sVoteTargetName, g_iLiveYes, g_iLiveNo, left);
+        }
+    }
 }

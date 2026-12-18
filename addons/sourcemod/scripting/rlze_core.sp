@@ -1505,6 +1505,26 @@ public void Frame_HandlePlayerSpawn(int userid)
 
     SetEntProp(client, Prop_Send, "m_CollisionGroup", COLLISION_GROUP_PLAYER);
 
+    // Waiting for players (TF2's map-start wait, or our free-roam): everyone plays on BLU
+    if (IsBluOnlyPhase() && !g_bIsZombie[client])
+    {
+        g_bWasHumanAtOutbreak[client] = g_bSoloRound; // free-roam: count them as a Survivor of this round
+        if (TF2_GetClientTeam(client) != TFTeam_Blue)
+        {
+            SwitchTeamAlive(client, TFTeam_Blue);
+            TF2_RespawnPlayer(client);
+            return;
+        }
+        if (!g_bRoundActive)
+        {
+            ApplyPlayerScale(client);
+            return;
+        }
+        ResetHumanVitals(client);
+        ApplyPlayerScale(client);
+        return;
+    }
+
     if (!g_bRoundActive)
     {
         ApplyPlayerScale(client);
@@ -1644,9 +1664,11 @@ public void Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast
     bool adminSlain = g_bAdminSlain[victim];
     g_bAdminSlain[victim] = false;
 
-    // Free-roam: a dead Survivor stays a Survivor (the respawn wave brings them back on BLU)
+    // Free-roam: a dead Survivor stays a Survivor. Once no Survivor is left alive the round
+    // restarts, so the map resets like a normal round instead of carrying on where they died.
     if (g_bSoloRound && !g_bIsZombie[victim])
     {
+        RequestFrame(Frame_CheckSoloWipe);
         return;
     }
 
@@ -1882,9 +1904,42 @@ public void Frame_MoveEliminatedZombieToSpec(int userid)
     }
 }
 
+// TF2's own "Waiting for players" at map start, or our free-roam round (too few players at the outbreak)
+bool IsBluOnlyPhase()
+{
+    if (!IsModEnabled())
+    {
+        return false;
+    }
+    return GameRules_GetProp("m_bInWaitingForPlayers") == 1 || (g_bRoundActive && g_bSoloRound);
+}
+
+#define SOLO_WIPE_RESTART_DELAY 3
+
+public void Frame_CheckSoloWipe()
+{
+    if (!g_bRoundActive || !g_bSoloRound || g_bSoloRestarting)
+    {
+        return;
+    }
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (IsClientInGame(i) && IsPlayerAlive(i) && !g_bIsZombie[i] && TF2_GetClientTeam(i) == TFTeam_Blue)
+        {
+            return;
+        }
+    }
+
+    g_bSoloRestarting = true;
+    PrintToChatAll("%s \x0766CCFFNo Survivor left. \x07EBEBEBThe round restarts in %d seconds.", RLZE_CHAT_TAG, SOLO_WIPE_RESTART_DELAY);
+    LogMessage("Free-roam round: no Survivor alive, restarting the round.");
+    ServerCommand("mp_restartgame %d", SOLO_WIPE_RESTART_DELAY);
+}
+
 public Action Command_JoinTeam(int client, const char[] command, int argc)
 {
-    if (!IsModEnabled() || !g_bRoundActive || client <= 0 || !IsClientInGame(client))
+    if (!IsModEnabled() || client <= 0 || !IsClientInGame(client))
     {
         return Plugin_Continue;
     }
@@ -1893,6 +1948,26 @@ public Action Command_JoinTeam(int client, const char[] command, int argc)
     if (argc >= 1)
     {
         GetCmdArg(1, arg, sizeof(arg));
+    }
+
+    // Waiting for players: any team pick (RED, BLU, Random) puts the player on BLU
+    if (IsBluOnlyPhase() && !g_bIsZombie[client] && !StrEqual(arg, "spectate", false))
+    {
+        if (TF2_GetClientTeam(client) != TFTeam_Blue)
+        {
+            ChangeClientTeam(client, view_as<int>(TFTeam_Blue));
+            if (g_bRoundActive)
+            {
+                g_bWasHumanAtOutbreak[client] = true;
+                TF2_RespawnPlayer(client);
+            }
+        }
+        return Plugin_Handled;
+    }
+
+    if (!g_bRoundActive)
+    {
+        return Plugin_Continue;
     }
 
     if (StrEqual(arg, "spectate", false))

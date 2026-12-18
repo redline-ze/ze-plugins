@@ -245,12 +245,12 @@ Each module auto-generates its own `.cfg` file inside `tf/cfg/sourcemod/` on fir
 | ConVar | Default | Description |
 |---|---:|---|
 | `sm_rlze_votes` | `1` | Allow player-started `!voteslay` / `!votemute` / `!votegag` / `!votekick`. |
-| `sm_rlze_vote_ratio` | `0.60` | Share of the votes cast that must be Yes. |
+| `sm_rlze_vote_ratio` | `0.60` | Share of the Yes + No votes that must be Yes ("No vote (abstain)" is not counted). |
 | `sm_rlze_vote_min_yes` | `0.35` | Yes votes needed as a share of all human players on the server. |
 | `sm_rlze_vote_min_players` | `4` | Minimum human players before player votes can start. |
-| `sm_rlze_vote_cooldown` | `90` | Seconds between votes started by the same player. |
+| `sm_rlze_vote_cooldown` | `1800` | Seconds between votes started by the same player (30 minutes). |
 | `sm_rlze_vote_duration` | `20` | How long a vote stays open. |
-| `sm_rlze_vote_target_cooldown` | `300` | Seconds after a vote against a player before anyone can start another vote against that player. |
+| `sm_rlze_vote_target_cooldown` | `1800` | Seconds after a vote against a player before anyone can start another vote against that player (30 minutes). |
 | `sm_rlze_vote_global_cooldown` | `60` | Seconds after a player vote ends before the next one can start. |
 | `sm_rlze_mapvote_start_minutes` | `5` | Minutes before the time limit that mapchooser's end-of-map vote starts (sets `sm_mapvote_start`; `0` = leave it alone). |
 | `sm_rlze_votekick_ban_minutes` | `10` | Minutes a vote-kicked player cannot rejoin (`0` = no block). |

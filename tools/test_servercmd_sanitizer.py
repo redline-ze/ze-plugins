@@ -150,6 +150,38 @@ class SanitizerTests(unittest.TestCase):
         self.assertEqual(outputs, [])
         self.assertTrue(report.servercmd_blocked)
 
+    def test_addoutput_targetname_rename_bypass(self):
+        cl = [("classname", "point_clientcommand"), ("targetname", "cl")]
+        self.assertBlocked(*run(
+            SRV,
+            cl,
+            relay("srv,AddOutput,targetname cl,0,-1"),
+            relay("cl,Command," + EVIL + ",0,-1"),
+        ))
+
+    def test_nested_addoutput_targetname_rename_bypass(self):
+        cl = [("classname", "point_clientcommand"), ("targetname", "cl")]
+        self.assertBlocked(*run(
+            SRV,
+            cl,
+            relay("r,AddOutput,OnUser1 srv:AddOutput:targetname cl:0:1,0,-1"),
+            relay("cl,Command," + EVIL + ",0,-1"),
+        ))
+
+    def test_unrelated_addoutput_targetname_keeps_client_command(self):
+        cl = [("classname", "point_clientcommand"), ("targetname", "cl")]
+        outputs, report = run(
+            SRV,
+            cl,
+            relay("door,AddOutput,targetname winner,0,-1"),
+            relay("cl,Command,r_screenoverlay effects/tp_eyefx,0,-1"),
+        )
+        self.assertEqual(outputs, [
+            "door,AddOutput,targetname winner,0,-1",
+            "cl,Command,r_screenoverlay effects/tp_eyefx,0,-1",
+        ])
+        self.assertFalse(report.servercmd_blocked)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -400,16 +400,17 @@ def sanitize_server_commands(entities: list[KVList], report: PortReport, extra_a
         if get_kv(ent, "classname").lower() == "point_servercommand" and get_kv(ent, "targetname")
     }
     client_targets -= server_names  # a name shared with a point_servercommand also hits the server
-    # If any AddOutput renames an entity at runtime (e.g. a point_servercommand taking a
-    # point_clientcommand's targetname), that name can no longer be assumed client-only.
+    # If any AddOutput changes an entity's targetname or classname at runtime (e.g. a
+    # point_servercommand taking a point_clientcommand's name, or the class name itself),
+    # that name can no longer be assumed client-only.
     renamed_targets: set[str] = set()
     for ent in entities:
         for _, v in ent:
             sep = "\x1b" if "\x1b" in v else ","
             parts = v.split(sep, 4)
             if len(parts) >= 3 and parts[1].strip().lower() == "addoutput":
-                _collect_addoutput_targetnames(parts[2], renamed_targets)
-    client_targets -= (renamed_targets - set(CLIENTCMD_CLASSES))
+                _collect_addoutput_names(parts[2], renamed_targets)
+    client_targets -= renamed_targets
 
     def is_client_target(target: str) -> bool:
         t = target.strip().lower()
@@ -471,16 +472,16 @@ def _sanitize_addoutput(param: str, allowed: set[str], report: PortReport, is_cl
     return param
 
 
-def _collect_addoutput_targetnames(param: str, out: set[str]) -> None:
-    """Collect any targetname written by an AddOutput (including a nested AddOutput)."""
+def _collect_addoutput_names(param: str, out: set[str]) -> None:
+    """Collect any targetname or classname written by an AddOutput (including a nested AddOutput)."""
     head, _, rest = param.strip().partition(" ")
     sub = rest.split(":", 4)
     if len(sub) < 3:
-        if head.lower() == "targetname" and rest.strip():
+        if head.lower() in ("targetname", "classname") and rest.strip():
             out.add(rest.strip().lower())
         return
     if sub[1].strip().lower() == "addoutput":
-        _collect_addoutput_targetnames(sub[2], out)
+        _collect_addoutput_names(sub[2], out)
 
 
 def list_packed_cfgs(raw_pak: bytes) -> list[str]:

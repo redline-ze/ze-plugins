@@ -168,6 +168,15 @@ class SanitizerTests(unittest.TestCase):
             relay("cl,Command," + EVIL + ",0,-1"),
         ))
 
+    def test_addoutput_rename_to_client_class_name_bypass(self):
+        for key in ("targetname", "classname"):
+            with self.subTest(key=key):
+                self.assertBlocked(*run(
+                    SRV,
+                    relay(f"srv,AddOutput,{key} point_clientcommand,0,-1"),
+                    relay("point_clientcommand,Command," + EVIL + ",0,-1"),
+                ))
+
     def test_unrelated_addoutput_targetname_keeps_client_command(self):
         cl = [("classname", "point_clientcommand"), ("targetname", "cl")]
         outputs, report = run(

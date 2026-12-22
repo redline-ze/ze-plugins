@@ -55,7 +55,9 @@ cleanup_tmp() {
         rm -f "$active_tmp"
     fi
 }
-trap cleanup_tmp EXIT INT TERM
+trap cleanup_tmp EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 n_ok=0; n_rebuilt=0; n_stale=0; n_err=0
 for name in "${NAMES[@]}"; do

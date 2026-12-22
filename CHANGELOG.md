@@ -18,6 +18,11 @@ Release notes for Redline ZE. The newest release is also summarised in the [READ
   * **Disciplinary Action (`rlze_combat`):** Only the player swinging the whip gets the speed boost (stock length), and hitting an enemy gives it too (`sm_rlze_whip_self_only`).
   * **Defaults:** `sm_rlze_lasthuman 0` (no last-Survivor buff) and `sm_rlze_announce_buttons 0` (no "triggered switch" chat line).
 
+* **Audit fixes (Dec 22):**
+  * **Afterburn and bleed (`rlze_combat`):** Their ticks only do damage now. Each one used to count as a full hit, so every 0.5 s it stopped a Zombie running at the Survivor, and with the stronger knockback above it would also have lifted and slowed it for as long as it burned. Direct flames, flares and the hit that starts a bleed still knock back.
+  * **Zombie items (`rlze_items`, profiles):** A map item can be marked `"team" "zombie"` so only Zombies can pick it up and use it. Set for the boss knives on ze_lila_panic_escape and ze_atix_panic_ultimate, which only Survivors could take before.
+  * **`!voteslay` (`rlze_votes`):** Works like an admin slay: a slain Zombie loses no life.
+
 * **Playtest 5 fixes (Dec 18):**
   * **Blocked map buttons (profiles, porter):** The porter guessed "admin buttons" from words like `nuke`, `stage` and `level`, so real buttons were put in `ignore_buttons` and could never be pressed: the finale buttons on ze_italy_town (`button_nuke`) and ze_office_nightmare (`nukebutton`), and 6 progression buttons on ze_facility (`stage1_*`). Rounds softlocked there. Removed from the 3 profiles; the porter now only guesses `admin`, `zm_mode` and `killall` (new unit test).
   * **Item HUD (`rlze_items`):** Shows `RECHARGING...` while the map has the item's button locked, instead of `READY`. The map's own cooldown is measured on the first use and counted down (`COOLDOWN: Ns`) from then on, for the rest of the map. The HUD is redrawn every second and held 2 s, so it no longer blinks out between redraws (the old 1.3 s hold could run out before the next 0.5 s tick). The map timer HUD (`rlze_mapbridge`) is held 1.5 s for the same reason.

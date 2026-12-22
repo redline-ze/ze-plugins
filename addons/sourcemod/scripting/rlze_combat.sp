@@ -2106,6 +2106,12 @@ public void OnClientTakeDamagePost(int victim, int attacker, int inflictor, floa
         return;
     }
 
+    // Afterburn and bleed only hurt: a tick is not a new hit, so it doesn't brake, push, lift or slow
+    if (IsDamageOverTime(damagetype, damagecustom))
+    {
+        return;
+    }
+
     // Soldier Kamikaze: 500 damage would fling Zombies across the map, keep its push small
     float kbDamage = (damagecustom == TF_CUSTOM_TAUNT_GRENADE) ? damage * g_cvKamikazeKbScale.FloatValue : damage;
     // TF2 may have cleared FL_ONGROUND while pushing (Force-a-Nature), so use the state from before the hit
@@ -2113,6 +2119,18 @@ public void OnClientTakeDamagePost(int victim, int attacker, int inflictor, floa
     float burst = ApplyZombieKnockback(victim, attacker, inflictor, weapon, kbDamage, damagetype, onGround);
     TryApplyKnockbackStun(victim, attacker, burst);
     TryApplyWeaponStun(victim, attacker, weapon, inflictor);
+}
+
+// An afterburn or bleed tick (4 damage every 0.5 s). A flamethrower's direct flames and a flare's hit use the
+// same "burning" custom damage types as afterburn, but only the afterburn tick is DMG_BURN (theirs is DMG_IGNITE).
+bool IsDamageOverTime(int damagetype, int damagecustom)
+{
+    if (damagecustom == TF_CUSTOM_BLEEDING)
+    {
+        return true;
+    }
+    return (damagetype & DMG_BURN) != 0
+        && (damagecustom == TF_CUSTOM_BURNING || damagecustom == TF_CUSTOM_BURNING_FLARE || damagecustom == TF_CUSTOM_BURNING_ARROW);
 }
 
 // ========================================================================

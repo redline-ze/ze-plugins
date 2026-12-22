@@ -49,7 +49,7 @@ Older release notes: see [CHANGELOG.md](CHANGELOG.md).
 |---|---|---|
 | **Melee hit** or **a shot from melee range** | All players (Survivors only if `sm_rlze_zombie_buttons 0` or the map profile sets `human_only_buttons 1`) | Press **Green**-glowing map switches & elevator panels within `108` units and in line of sight. `E` does not press buttons. |
 | **`F` (`+inspect_server`)**, `!fl`, `!flashlight`, or `impulse 100` | All human players | Toggle a personal dynamic flashlight; its light entity is transmitted only to its owner |
-| **Walk into a glowing item orb** | BLU Survivors | Pick up a ported CS:S map item automatically (no key; no pickups through walls) |
+| **Walk into a glowing item orb** | BLU Survivors (Zombies for Zombie items) | Pick up a ported CS:S map item automatically (no key; no pickups through walls) |
 | **`E`** or **`!item`** | Item holder | Use the held item's ability; the left-side HUD shows `READY` or a red `COOLDOWN Ns` |
 | **TF2 "Drop Item" key (default `L`)** or **`!drop`** | Item holder | Drop the held item at your feet |
 | **`!rtv`**, **`!nominate`** | All players | Rock the vote / nominate the next map (`!commands` show in chat; `/commands` stay silent) |

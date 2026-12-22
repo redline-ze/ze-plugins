@@ -31,6 +31,7 @@ ConVar g_cvBackstabDamage;
 ConVar g_cvTauntInstakill;
 ConVar g_cvWorldWipeWin;
 ConVar g_cvZombieHeavyFood;
+ConVar g_cvZombieVoodooSouls;
 ConVar g_cvZmMode;
 ConVar g_cvZmRoundTime;
 ConVar g_cvZmZombieLives;
@@ -157,6 +158,37 @@ float g_flTurnStunUntil[MAXPLAYERS + 1];    // the turn / Alpha spawn stun runs 
 bool  g_bTurnStunAlpha[MAXPLAYERS + 1];
 bool  g_bAdminSlain[MAXPLAYERS + 1];        // the next death is an admin slay: no life used, not a map kill
 
+// Voodoo-Cursed Soul wearables (TF2 item defs by TFClassType: Scout..Engineer).
+#define SKIN_ZOMBIE             4   // RED zombie skin (5 = BLU); Zombies are always RED
+#define SKIN_ZOMBIE_SPY        22   // Spy: 22 = RED, 23 = BLU
+// The souls are Halloween-only items and TF2 refuses to equip them the rest of the year. The wearable
+// borrows the definition of an unrestricted cosmetic (Employee Badge C) only while it is being equipped.
+#define ITEM_UNRESTRICTED_COSMETIC 166
+
+Handle g_hSDKEquipWearable;
+int    g_iZombieSoulWearable[MAXPLAYERS + 1];
+
+static const char g_sZombieSoulModels[][] =
+{
+    "",
+    "models/player/items/scout/scout_zombie.mdl",
+    "models/player/items/sniper/sniper_zombie.mdl",
+    "models/player/items/soldier/soldier_zombie.mdl",
+    "models/player/items/demo/demo_zombie.mdl",
+    "models/player/items/medic/medic_zombie.mdl",
+    "models/player/items/heavy/heavy_zombie.mdl",
+    "models/player/items/pyro/pyro_zombie.mdl",
+    "models/player/items/spy/spy_zombie.mdl",
+    "models/player/items/engineer/engineer_zombie.mdl"
+};
+
+static const int g_iZombieSoulItemDefs[] =
+{
+    -1, 5617, 5625, 5618, 5620, 5622, 5619, 5624, 5623, 5621
+};
+
+static int g_iZombieSoulModelIndex[sizeof(g_sZombieSoulModels)];
+
 public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max)
 {
     g_bLateLoad = late;
@@ -201,6 +233,7 @@ public void OnPluginStart()
     g_cvZmRoundTime       = CreateConVar("sm_rlze_zm_roundtime", "240", "Fallback round time in seconds in ZM mode if the map omits roundtime_new.", _, true, 60.0, true, 7200.0);
     g_cvZmZombieLives     = CreateConVar("sm_rlze_zm_zombie_lives", "0", "Max lives per round for every Zombie in ZM mode (0 = infinite).", _, true, 0.0, true, 20.0);
     g_cvZombieHeavyFood   = CreateConVar("sm_rlze_zombie_heavy_food", "1", "Zombie Heavies keep their lunchbox secondary (Sandvich, Dalokohs, Steak...).", _, true, 0.0, true, 1.0);
+    g_cvZombieVoodooSouls = CreateConVar("sm_rlze_zombie_voodoo_souls", "1", "Give Zombies their class-specific Voodoo-Cursed Soul appearance.", _, true, 0.0, true, 1.0);
 
     g_cvBlockZombieSuicide = CreateConVar("sm_rlze_block_zombie_suicide", "1", "After the outbreak, block kill / explode / spectate for Zombies (0 = off, 1 = Alpha Zombies only, 2 = all Zombies).", _, true, 0.0, true, 2.0);
     g_cvAlphaReplace      = CreateConVar("sm_rlze_alpha_replace", "1", "If the last Zombie leaves (disconnect / spectate) a random Survivor becomes a new Alpha instead of handing the Survivors the round.", _, true, 0.0, true, 1.0);
@@ -227,6 +260,11 @@ public void OnPluginStart()
 
     AutoExecConfig(true, "redline_ze_core");
     UpdateMapEligibility();
+    InitZombieSoulSDKCall();
+    for (int i = 0; i <= MaxClients; i++)
+    {
+        g_iZombieSoulWearable[i] = INVALID_ENT_REFERENCE;
+    }
     g_hCvarOriginals = new StringMap();
     g_hRoundZombieState = new StringMap();
 
@@ -265,6 +303,10 @@ public void OnPluginStart()
 
 public void OnPluginEnd()
 {
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        ClearZombieSoul(i);
+    }
     RLZE_RestoreConVars(g_hCvarOriginals);
 }
 
@@ -320,6 +362,14 @@ void RebuildRoundStateAfterReload()
 public void OnMapStart()
 {
     UpdateMapEligibility();
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        g_iZombieSoulWearable[i] = INVALID_ENT_REFERENCE;
+        if (IsClientInGame(i))
+        {
+            ClearZombieSoul(i);
+        }
+    }
     g_hSetupTimer = null; // TIMER_FLAG_NO_MAPCHANGE timers are already gone
     g_hRoundZombieState.Clear();
     g_iWorldKillBurst = 0;
@@ -339,6 +389,7 @@ public void OnMapStart()
     {
         PrecacheScriptSound(outbreakSnd);
     }
+    PrecacheZombieSoulModels();
 
     CreateTimer(1.0, Timer_WinConditionWatchdog, _, TIMER_REPEAT | TIMER_FLAG_NO_MAPCHANGE);
     CreateTimer(0.25, Timer_PlayerScaleClamp, _, TIMER_REPEAT | TIMER_FLAG_NO_MAPCHANGE);
@@ -546,6 +597,7 @@ public void Frame_ReplaceMissingZombies(int leaver)
 
 void ResetClientState(int client)
 {
+    ClearZombieSoul(client);
     g_bIsZombie[client] = false;
     g_bIsAlpha[client] = false;
     g_bOutOfLives[client] = false;
@@ -1217,6 +1269,7 @@ public void Frame_ApplyZombieLoadout(int userid)
 
     StripZombieWearableShields(client);
     ReplaceMaxHealthDrainMelee(client);
+    ApplyZombieSoulWearable(client);
 
     int melee = GetPlayerWeaponSlot(client, TFWeaponSlot_Melee);
     if (melee != -1)
@@ -1229,6 +1282,138 @@ public void Frame_ApplyZombieLoadout(int userid)
         g_iZombieMaxHP[client] = g_cvZombieHP.IntValue;
     }
     SetEntityHealth(client, g_iZombieMaxHP[client]);
+}
+
+void InitZombieSoulSDKCall()
+{
+    Handle conf = LoadGameConfigFile("sm-tf2.games");
+    if (conf == null)
+    {
+        LogError("Could not load sm-tf2.games for Voodoo-Cursed Soul wearables.");
+        return;
+    }
+
+    int offset = GameConfGetOffset(conf, "RemoveWearable");
+    CloseHandle(conf);
+    if (offset == -1)
+    {
+        LogError("Could not find RemoveWearable offset for Voodoo-Cursed Soul wearables.");
+        return;
+    }
+
+    StartPrepSDKCall(SDKCall_Player);
+    PrepSDKCall_SetVirtual(offset - 1);
+    PrepSDKCall_AddParameter(SDKType_CBaseEntity, SDKPass_Pointer);
+    g_hSDKEquipWearable = EndPrepSDKCall();
+    if (g_hSDKEquipWearable == null)
+    {
+        LogError("Could not create SDKCall CBasePlayer::EquipWearable.");
+    }
+}
+
+void PrecacheZombieSoulModels()
+{
+    for (int i = 1; i < sizeof(g_sZombieSoulModels); i++)
+    {
+        g_iZombieSoulModelIndex[i] = PrecacheModel(g_sZombieSoulModels[i], true);
+    }
+}
+
+void ClearZombieSoul(int client)
+{
+    if (client <= 0 || client > MaxClients)
+    {
+        return;
+    }
+
+    int wearable = EntRefToEntIndex(g_iZombieSoulWearable[client]);
+    g_iZombieSoulWearable[client] = INVALID_ENT_REFERENCE;
+    if (wearable != INVALID_ENT_REFERENCE && IsValidEntity(wearable))
+    {
+        if (IsClientInGame(client))
+        {
+            TF2_RemoveWearable(client, wearable);
+        }
+        if (IsValidEntity(wearable))
+        {
+            RemoveEntity(wearable);
+        }
+    }
+
+    if (IsClientInGame(client))
+    {
+        if (HasEntProp(client, Prop_Send, "m_bForcedSkin"))
+        {
+            SetEntProp(client, Prop_Send, "m_bForcedSkin", 0);
+        }
+        if (HasEntProp(client, Prop_Send, "m_nForcedSkin"))
+        {
+            SetEntProp(client, Prop_Send, "m_nForcedSkin", 0);
+        }
+    }
+}
+
+void ApplyZombieSoulWearable(int client)
+{
+    ClearZombieSoul(client);
+
+    if (g_cvZombieVoodooSouls == null || !g_cvZombieVoodooSouls.BoolValue)
+    {
+        return;
+    }
+
+    if (TF2_IsPlayerInCondition(client, TFCond_HalloweenGhostMode))
+    {
+        return;
+    }
+
+    int playerClass = view_as<int>(TF2_GetPlayerClass(client));
+    if (playerClass <= view_as<int>(TFClass_Unknown) || playerClass >= sizeof(g_iZombieSoulItemDefs))
+    {
+        return;
+    }
+    if (g_iZombieSoulModelIndex[playerClass] <= 0 || g_hSDKEquipWearable == null)
+    {
+        return;
+    }
+
+    int wearable = CreateEntityByName("tf_wearable");
+    if (wearable == -1 || !IsValidEntity(wearable))
+    {
+        return;
+    }
+
+    SetEntProp(wearable, Prop_Send, "m_iItemDefinitionIndex", g_iZombieSoulItemDefs[playerClass]);
+    SetEntProp(wearable, Prop_Send, "m_bInitialized", 1);
+    SetEntProp(wearable, Prop_Send, "m_iEntityQuality", 0);
+    SetEntProp(wearable, Prop_Send, "m_iEntityLevel", 1);
+    DispatchSpawn(wearable);
+    SetEntProp(wearable, Prop_Send, "m_nModelIndexOverrides", g_iZombieSoulModelIndex[playerClass]);
+    SetEntProp(wearable, Prop_Send, "m_bValidatedAttachedEntity", 1);
+
+    // Not initialized = TF2 leaves the model we set above alone while the definition is borrowed.
+    SetEntProp(wearable, Prop_Send, "m_iItemDefinitionIndex", ITEM_UNRESTRICTED_COSMETIC);
+    SetEntProp(wearable, Prop_Send, "m_bInitialized", 0);
+    SDKCall(g_hSDKEquipWearable, client, wearable);
+
+    // When TF2 refuses a wearable it never gets an owner and is deleted at the end of the frame.
+    // Without the soul the zombie skin has see-through holes, so only force the skin with it on.
+    if (!IsValidEntity(wearable) || GetEntPropEnt(wearable, Prop_Send, "m_hOwnerEntity") != client)
+    {
+        LogError("TF2 refused the Voodoo-Cursed Soul for class %d; keeping the normal look.", playerClass);
+        if (IsValidEntity(wearable))
+        {
+            RemoveEntity(wearable);
+        }
+        return;
+    }
+    SetEntProp(wearable, Prop_Send, "m_iItemDefinitionIndex", g_iZombieSoulItemDefs[playerClass]);
+    SetEntProp(wearable, Prop_Send, "m_bInitialized", 1);
+    g_iZombieSoulWearable[client] = EntIndexToEntRef(wearable);
+
+    SetEntProp(client, Prop_Send, "m_bForcedSkin", 1);
+    SetEntProp(client, Prop_Send, "m_nForcedSkin",
+        (playerClass == view_as<int>(TFClass_Spy)) ? SKIN_ZOMBIE_SPY : SKIN_ZOMBIE);
 }
 
 void StripZombieWearableShields(int client)
@@ -1554,6 +1739,10 @@ public void Frame_HandlePlayerSpawn(int userid)
     }
 
     SetEntProp(client, Prop_Send, "m_CollisionGroup", COLLISION_GROUP_PLAYER);
+    if (!g_bIsZombie[client])
+    {
+        ClearZombieSoul(client);
+    }
 
     // Waiting for players (TF2's map-start wait, or our free-roam): everyone plays on BLU
     if (IsBluOnlyPhase() && !g_bIsZombie[client])
@@ -1615,7 +1804,13 @@ public void Frame_HandlePlayerSpawn(int userid)
 
 void ResetHumanVitals(int client)
 {
-    if (client <= 0 || client > MaxClients || !IsClientInGame(client) || !IsPlayerAlive(client))
+    if (client <= 0 || client > MaxClients)
+    {
+        return;
+    }
+
+    ClearZombieSoul(client);
+    if (!IsClientInGame(client) || !IsPlayerAlive(client))
     {
         return;
     }
@@ -1894,6 +2089,7 @@ public Action Timer_RespawnDuringSetup(Handle timer, int userid)
     {
         ChangeClientTeam(client, view_as<int>(TFTeam_Blue));
     }
+    ClearZombieSoul(client);
     g_bIsZombie[client] = false;
     g_iZombieMaxHP[client] = 0;
     TF2_RespawnPlayer(client);
@@ -2546,6 +2742,7 @@ public int Native_RespawnPlayer(Handle plugin, int numParams)
         {
             ChangeClientTeam(client, view_as<int>(TFTeam_Blue));
         }
+        ClearZombieSoul(client);
         g_bIsZombie[client] = false;
         g_iZombieMaxHP[client] = 0;
         TF2_RespawnPlayer(client);

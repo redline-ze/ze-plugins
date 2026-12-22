@@ -202,6 +202,7 @@ public void OnPluginStart()
     CreateTimer(0.5, Timer_RecordSafePositions, _, TIMER_REPEAT);
 
     RegConsoleCmd("sm_stuck", Command_Stuck, "Free yourself when stuck in a prop or wall.");
+    RegConsoleCmd("sm_zstuck", Command_Stuck, "Free yourself when stuck in a prop or wall.");
 
     for (int i = 1; i <= MaxClients; i++)
     {

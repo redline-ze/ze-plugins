@@ -11,6 +11,10 @@
 #undef REQUIRE_PLUGIN
 #include <redline_ze>
 #define REQUIRE_PLUGIN
+// clientprefs is optional too: without it the third-person setting lasts until disconnect or map change
+#undef REQUIRE_EXTENSIONS
+#include <clientprefs>
+#define REQUIRE_EXTENSIONS
 
 #define SF_BREAK_TRIGGER_ONLY      1
 #define SF_BUTTON_TOUCH_ACTIVATES  256
@@ -105,6 +109,8 @@ bool         g_bShownFlTip[MAXPLAYERS + 1];
 char         g_szLastMapSay[BUF_TEXT];
 float        g_flLastMapSayTime;
 bool         g_bThirdPerson[MAXPLAYERS + 1];
+bool         g_bThirdPersonChosen[MAXPLAYERS + 1]; // set by the player since connecting: a cookie loading later must not undo it
+Cookie       g_hThirdPersonCookie;                 // null while clientprefs is unavailable
 
 public void OnPluginStart()
 {
@@ -207,6 +213,7 @@ public void OnPluginStart()
             OnClientPutInServer(i);
         }
     }
+    InitThirdPersonCookie();
 
     CreateTimer(1.0, Timer_TickHudCountdowns, _, TIMER_REPEAT);
     CreateTimer(0.2, Timer_SetupMapEntities, _, TIMER_FLAG_NO_MAPCHANGE);
@@ -684,6 +691,11 @@ public void OnPointServerCmdCvarChanged(ConVar convar, const char[] oldValue, co
 // rlze_core unloaded: undo everything this module changed on the server, as if Redline were off.
 public void OnLibraryRemoved(const char[] name)
 {
+    if (StrEqual(name, "clientprefs"))
+    {
+        g_hThirdPersonCookie = null; // the handle dies with the extension
+        return;
+    }
     if (!StrEqual(name, "redline_ze"))
     {
         return;
@@ -699,6 +711,13 @@ public void OnLibraryRemoved(const char[] name)
 // rlze_core (re)loaded: re-apply server settings and map entity setup.
 public void OnLibraryAdded(const char[] name)
 {
+    if (StrEqual(name, "clientprefs"))
+    {
+        // clientprefs announces itself halfway through its own load: wait until it is done
+        RequestFrame(Frame_ClientPrefsAdded);
+        return;
+    }
+
     // At boot rlze_core loads before server.cfg runs: wait for OnConfigsExecuted so the values we
     // remember as "pre-Redline" are the operator's, not engine defaults.
     if (!StrEqual(name, "redline_ze") || !g_bConfigsExecuted || !IsRedlineEnabled())
@@ -742,6 +761,7 @@ public void OnMapEnd()
 public void OnClientDisconnect(int client)
 {
     g_bThirdPerson[client] = false;
+    g_bThirdPersonChosen[client] = false;
     DestroyFlashlightEntity(client);
     g_bFlashlightOn[client]  = false;
     g_bShownFlTip[client]    = false;
@@ -1082,6 +1102,64 @@ public void Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast
 // !tp / !thirdperson and !fp / !firstperson: works for everyone, on every map and team
 // ========================================================================
 
+// Saved setting: "1" = third person. Safe to call again; does nothing without clientprefs.
+void InitThirdPersonCookie()
+{
+    // Checked on the native, not the library: an extension loaded after this plugin has the library but
+    // its natives stay unbound here until this plugin reloads
+    if (g_hThirdPersonCookie != null || GetFeatureStatus(FeatureType_Native, "RegClientCookie") != FeatureStatus_Available)
+    {
+        return;
+    }
+
+    g_hThirdPersonCookie = RegClientCookie("rlze_third_person", "Redline ZE: third-person view", CookieAccess_Private);
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (IsClientConnected(i) && AreClientCookiesCached(i))
+        {
+            OnClientCookiesCached(i);
+        }
+    }
+}
+
+public void Frame_ClientPrefsAdded()
+{
+    InitThirdPersonCookie();
+    if (g_hThirdPersonCookie == null)
+    {
+        LogMessage("clientprefs was loaded after this plugin: reload rlze_mapbridge to save the third-person setting.");
+    }
+}
+
+public void OnClientCookiesCached(int client)
+{
+    if (g_hThirdPersonCookie == null || IsFakeClient(client))
+    {
+        return;
+    }
+    if (g_bThirdPersonChosen[client])
+    {
+        SaveThirdPerson(client); // they chose before their cookies loaded: the choice wins
+        return;
+    }
+
+    char value[BUF_TINY];
+    GetClientCookie(client, g_hThirdPersonCookie, value, sizeof(value));
+    g_bThirdPerson[client] = StrEqual(value, "1");
+    if (g_bThirdPerson[client] && IsClientInGame(client) && IsPlayerAlive(client))
+    {
+        ApplyThirdPerson(client); // already spawned (slow database or plugin reload)
+    }
+}
+
+void SaveThirdPerson(int client)
+{
+    if (g_hThirdPersonCookie != null && AreClientCookiesCached(client))
+    {
+        SetClientCookie(client, g_hThirdPersonCookie, g_bThirdPerson[client] ? "1" : "0");
+    }
+}
+
 void ApplyThirdPerson(int client)
 {
     SetVariantInt(g_bThirdPerson[client] ? 1 : 0);
@@ -1106,6 +1184,8 @@ Action SetClientThirdPerson(int client, bool thirdPerson)
     }
 
     g_bThirdPerson[client] = thirdPerson;
+    g_bThirdPersonChosen[client] = true;
+    SaveThirdPerson(client);
     if (IsPlayerAlive(client))
     {
         ApplyThirdPerson(client);

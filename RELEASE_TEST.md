@@ -119,12 +119,24 @@ Release: `v_____`  Tester: `_____`  Date: `_____`
 - [ ] An admin with higher immunity can't be targeted by a lower admin (`!zslay`, `!bring`, team kills skip them).
 - [ ] Each action is in `addons/sourcemod/logs/L*.log` with the admin's name.
 
+## 8c. Command menu, saved settings and last-Spy reveal
+
+- [ ] `!cmds` and `!zmenu` open the same menu; picking an entry runs it. `!suggest <text>` / `!bug <text>` answer in chat with how to use them.
+- [ ] With `rlze_items` unloaded, `!item` and `!drop` are missing from the menu.
+- [ ] `!zstuck` works like `!stuck`, with the same cooldown.
+- [ ] `!tp`, then a map change, then a reconnect: still third person after each. `!fp` sticks the same way.
+- [ ] `!ci`, option 2 (off): no automatic box after a map change or a reconnect. `!ci` still opens it and it still says OFF.
+- [ ] Only Spies left alive after the outbreak: chat announces it once after 15 s, then Zombies (not Survivors) see a red ring
+      and a marker every 8 s. The marker stays put when the Spy moves and is gone after about 4 s.
+- [ ] A living non-Spy Survivor (`!human <zombie bot>` of another class) stops the pings; so does a new round.
+- [ ] `!ci` as a Zombie Engineer shows the no-building and normal-knockback lines.
+
 ## 9. Core absent or loaded late (do last; restore afterwards)
 
 - [ ] `sm plugins unload rlze_core`: other plugins stay **Running** (not "Error") in `sm plugins list`,
       button glows and flashlights disappear, and the cvars from section 3 go back to the server's values.
 - [ ] With core unloaded, play 1 minute: no Redline rules apply, no new errors in `errors_*.log`.
-      `!classinfo`, `!item`, `!fl`, `!stuck` don't throw errors.
+      `!cmds`, `!classinfo`, `!item`, `!fl`, `!stuck`, `!zstuck` don't throw errors.
 - [ ] `sm plugins load rlze_core` mid-round: Redline resumes (RED players count as Zombies), buttons glow again.
 - [ ] `sm plugins reload rlze_core` during setup: the outbreak countdown restarts once (not twice as fast).
 - [ ] Server restart with `rlze_core.smx` moved out of `plugins/`: the other 7 load and stay idle; votes still work.

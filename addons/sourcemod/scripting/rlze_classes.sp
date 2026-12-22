@@ -10,10 +10,16 @@
 #undef REQUIRE_PLUGIN
 #include <redline_ze>
 #define REQUIRE_PLUGIN
+// clientprefs is optional too: without it the class info setting lasts until disconnect or map change
+#undef REQUIRE_EXTENSIONS
+#include <clientprefs>
+#define REQUIRE_EXTENSIONS
 
 #define METAL_AMMO_OFFSET   3
 #define MAX_LOOSENED_BUILDINGS 64
 #define COLLISION_GROUP_DEBRIS_TRIGGER_ID 2
+#define SPY_MARKER_LIFETIME 4.0
+#define SPY_MARKER_ID_BASE  0x524C5A00     // annotation ids: this + client index, clear of ids a map may use
 
 public Plugin myinfo =
 {
@@ -45,6 +51,9 @@ ConVar g_cvLeaderCooldown;
 ConVar g_cvClassInfo;
 ConVar g_cvBuildingPassThrough;
 ConVar g_cvNoBuildTeleRadius;
+ConVar g_cvSpyReveal;
+ConVar g_cvSpyRevealDelay;
+ConVar g_cvSpyRevealInterval;
 
 // Engineer buildings that Survivors (other than the builder) walk through, see "Building pass-through"
 ArrayList g_hBuildings;                    // entity references of every obj_* building
@@ -52,9 +61,12 @@ int    g_iLoosenedRef[MAXPLAYERS + 1][MAX_LOOSENED_BUILDINGS];
 int    g_iLoosenedGroup[MAXPLAYERS + 1][MAX_LOOSENED_BUILDINGS];
 int    g_iLoosenedCount[MAXPLAYERS + 1];
 
-// Class info box: which (team, class) pages a player has seen this map, and whether they hid them
+// Class info box: which (team, class) pages a player has seen this map, and whether they turned the
+// automatic box off (saved in a client cookie when clientprefs is there)
 int    g_iInfoShownMask[MAXPLAYERS + 1];
 bool   g_bInfoHidden[MAXPLAYERS + 1];
+bool   g_bInfoChosen[MAXPLAYERS + 1];       // set by the player since connecting: a cookie loading later must not undo it
+Cookie g_hInfoCookie;                       // null while clientprefs is unavailable
 
 int    g_iBeamSprite = -1;
 int    g_iHaloSprite = -1;
@@ -70,6 +82,9 @@ float  g_flNextLeaderVote[MAXPLAYERS + 1];  // a voter can change their !vl vote
 float  g_flNextCloakWarning[MAXPLAYERS + 1];
 float  g_flNextBanNotice[MAXPLAYERS + 1];
 float  g_flCloakMeterSet[MAXPLAYERS + 1];   // cloak meter we left a cloaked Spy at last tick (-1 = not tracking)
+
+float  g_flNextSpyPing = -1.0;              // game time of the next last-Spy ping (-1 = not counting down)
+bool   g_bSpyRevealAnnounced;
 
 ArrayList g_hMines;
 
@@ -100,6 +115,10 @@ public void OnPluginStart()
     g_cvBuildingPassThrough = CreateConVar("sm_rlze_building_passthrough", "1", "Survivors walk through Engineer buildings they didn't build (an Engineer still collides with his own). Zombies are still blocked.", _, true, 0.0, true, 1.0);
     g_cvNoBuildTeleRadius = CreateConVar("sm_rlze_nobuild_teleport_radius", "192.0", "Engineers can't place a building this close to a map teleport destination, so Zombies can't be trapped where they land (0 = off).", _, true, 0.0, true, 1000.0);
 
+    g_cvSpyReveal         = CreateConVar("sm_rlze_spy_reveal", "1", "When only Spies are left among the living Survivors, ping their positions to the Zombies.", _, true, 0.0, true, 1.0);
+    g_cvSpyRevealDelay    = CreateConVar("sm_rlze_spy_reveal_delay", "15.0", "Seconds with only Spies left before the first position ping.", _, true, 0.0, true, 300.0);
+    g_cvSpyRevealInterval = CreateConVar("sm_rlze_spy_reveal_interval", "8.0", "Seconds between two position pings of the last Spies.", _, true, 1.0, true, 120.0);
+
     AutoExecConfig(true, "redline_ze_classes");
 
     g_hMines  = new ArrayList(sizeof(FreezeMine));
@@ -120,12 +139,15 @@ public void OnPluginStart()
     RegConsoleCmd("sm_vl", Cmd_VoteLeader, "Vote for a Survivor Tactical Leader.");
     RegConsoleCmd("sm_classinfo", Cmd_ClassInfo, "Show what Redline changes about your current class.");
     RegConsoleCmd("sm_ci", Cmd_ClassInfo, "Show what Redline changes about your current class.");
+    RegConsoleCmd("sm_cmds", Cmd_CommandMenu, "Open a menu of the player commands.");
+    RegConsoleCmd("sm_zmenu", Cmd_CommandMenu, "Open a menu of the player commands.");
     RegAdminCmd("sm_rlze_leader", AdminCmd_SetLeader, ADMFLAG_GENERIC, "sm_rlze_leader <#userid|name> - Force assign the Round Leader.");
 
     CreateTimer(2.0, Timer_EngiMetalRegen, _, TIMER_REPEAT);
     CreateTimer(0.2, Timer_DrainSpyCloak, _, TIMER_REPEAT);
     CreateTimer(0.15, Timer_ScanFreezeMines, _, TIMER_REPEAT);
     CreateTimer(0.25, Timer_UpdateZombieEsp, _, TIMER_REPEAT);
+    CreateTimer(0.25, Timer_LastSpyReveal, _, TIMER_REPEAT);
 
     for (int i = 1; i <= MaxClients; i++)
     {
@@ -136,6 +158,24 @@ public void OnPluginStart()
     }
     HookExistingTeleporters();
     TrackExistingBuildings();
+    InitInfoCookie();
+}
+
+public void OnLibraryAdded(const char[] name)
+{
+    if (StrEqual(name, "clientprefs"))
+    {
+        // clientprefs announces itself halfway through its own load: wait until it is done
+        RequestFrame(Frame_ClientPrefsAdded);
+    }
+}
+
+public void OnLibraryRemoved(const char[] name)
+{
+    if (StrEqual(name, "clientprefs"))
+    {
+        g_hInfoCookie = null; // the handle dies with the extension
+    }
 }
 
 public void OnMapStart()
@@ -150,19 +190,18 @@ public void OnMapStart()
 
     ClearAllMines();
     ResetLeaderState();
+    ResetSpyReveal();
     for (int i = 1; i <= MaxClients; i++)
     {
         g_bMinesGrantedThisRound[i] = false;
         g_iMinesLeft[i] = 0;
         g_iInfoShownMask[i] = 0;
-        g_bInfoHidden[i] = false;
     }
 }
 
 public void OnClientPutInServer(int client)
 {
-    g_iInfoShownMask[client]  = 0;
-    g_bInfoHidden[client]     = false;
+    g_iInfoShownMask[client]  = 0; // not g_bInfoHidden: its cookie may already have loaded
     g_iVoteTarget[client]     = 0;
     g_iMinesLeft[client]      = 0;
     g_bMinesGrantedThisRound[client] = false;
@@ -181,6 +220,8 @@ public void OnClientPutInServer(int client)
 public void OnClientDisconnect(int client)
 {
     RestoreLoosenedBuildings(client);
+    g_bInfoHidden[client] = false;
+    g_bInfoChosen[client] = false;
     g_iVoteTarget[client] = 0;
     g_flNextLeaderVote[client] = 0.0;
     g_iMinesLeft[client] = 0;
@@ -206,6 +247,7 @@ public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
 {
     ClearAllMines();
     ResetLeaderState();
+    ResetSpyReveal();
     for (int i = 1; i <= MaxClients; i++)
     {
         g_bMinesGrantedThisRound[i] = false;
@@ -217,6 +259,7 @@ public void Event_RoundEnd(Event event, const char[] name, bool dontBroadcast)
 {
     ClearAllMines();
     ResetLeaderState();
+    ResetSpyReveal();
 }
 
 public void RLZE_OnPlayerInfected(int victim, int attacker, bool alpha)
@@ -1369,8 +1412,189 @@ void SpawnBeaconRing(const float center[VEC3_LEN], float endRadius, const int co
 }
 
 // ========================================================================
+// 5. Last-Spy Reveal (only Spies left: ping their positions to the Zombies)
+// ========================================================================
+
+void ResetSpyReveal()
+{
+    g_flNextSpyPing = -1.0;
+    g_bSpyRevealAnnounced = false;
+}
+
+public Action Timer_LastSpyReveal(Handle timer)
+{
+    if (!g_cvSpyReveal.BoolValue || !IsRedlineRound() || !RLZE_HasOutbreakStarted())
+    {
+        ResetSpyReveal();
+        return Plugin_Continue;
+    }
+
+    int spies[MAXPLAYERS + 1];
+    int spyCount = 0;
+    int zombieCount = 0;
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (!IsClientInGame(i))
+        {
+            continue;
+        }
+
+        TFTeam team = TF2_GetClientTeam(i);
+        if (RLZE_IsPlayerZombie(i))
+        {
+            // Out-of-lives Zombies wait in spectator: they don't count
+            if (team == TFTeam_Red)
+            {
+                zombieCount++;
+            }
+            continue;
+        }
+        if (team != TFTeam_Blue || !IsPlayerAlive(i))
+        {
+            continue;
+        }
+        if (TF2_GetPlayerClass(i) != TFClass_Spy)
+        {
+            ResetSpyReveal();
+            return Plugin_Continue;
+        }
+        spies[spyCount++] = i;
+    }
+
+    if (spyCount == 0 || zombieCount == 0)
+    {
+        return Plugin_Continue;
+    }
+
+    float now = GetGameTime();
+    if (g_flNextSpyPing < 0.0)
+    {
+        g_flNextSpyPing = now + g_cvSpyRevealDelay.FloatValue;
+    }
+    if (now < g_flNextSpyPing)
+    {
+        return Plugin_Continue;
+    }
+    g_flNextSpyPing = now + g_cvSpyRevealInterval.FloatValue;
+
+    if (!g_bSpyRevealAnnounced)
+    {
+        g_bSpyRevealAnnounced = true;
+        PrintToChatAll("%s \x07FF4040Only Spies are left! \x07EBEBEBTheir positions are now pinged to the Zombies every %.0f seconds.", RLZE_CHAT_TAG, g_cvSpyRevealInterval.FloatValue);
+    }
+
+    for (int i = 0; i < spyCount; i++)
+    {
+        PingSpyToZombies(spies[i]);
+    }
+    return Plugin_Continue;
+}
+
+// A red ring and a marker where the Spy stands right now, for Zombies only. The marker is a fixed spot
+// (no follow_entindex), so it doesn't track the Spy.
+void PingSpyToZombies(int spy)
+{
+    int zombies[MAXPLAYERS + 1];
+    int count = 0;
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (IsClientInGame(i) && !IsFakeClient(i) && RLZE_IsPlayerZombie(i) && TF2_GetClientTeam(i) == TFTeam_Red)
+        {
+            zombies[count++] = i;
+        }
+    }
+    if (count == 0)
+    {
+        return;
+    }
+
+    float pos[VEC3_LEN];
+    GetClientAbsOrigin(spy, pos);
+    pos[AXIS_Z] += 10.0;
+
+    if (g_iBeamSprite != -1 && g_iHaloSprite != -1)
+    {
+        int red[RGBA_LEN] = { 255, 65, 65, 255 };
+        TE_SetupBeamRingPoint(pos, 16.0, 320.0, g_iBeamSprite, g_iHaloSprite, 0, 15, 3.0, 10.0, 0.0, red, 10, 0);
+        TE_Send(zombies, count);
+    }
+
+    Event marker = CreateEvent("show_annotation", true);
+    if (marker == null)
+    {
+        return;
+    }
+    marker.SetInt("id", SPY_MARKER_ID_BASE + spy);
+    marker.SetFloat("worldPosX", pos[AXIS_X]);
+    marker.SetFloat("worldPosY", pos[AXIS_Y]);
+    marker.SetFloat("worldPosZ", pos[AXIS_Z] + 40.0);
+    marker.SetFloat("lifetime", SPY_MARKER_LIFETIME);
+    marker.SetString("text", "Spy was here");
+    marker.SetBool("show_distance", true);
+    for (int i = 0; i < count; i++)
+    {
+        marker.FireToClient(zombies[i]);
+    }
+    marker.Cancel();
+}
+
+// ========================================================================
 // 6. Class Info Box (what Redline changes about your class)
 // ========================================================================
+
+// Saved setting: "1" = the automatic box is off. Safe to call again; does nothing without clientprefs.
+void InitInfoCookie()
+{
+    // Checked on the native, not the library: an extension loaded after this plugin has the library but
+    // its natives stay unbound here until this plugin reloads
+    if (g_hInfoCookie != null || GetFeatureStatus(FeatureType_Native, "RegClientCookie") != FeatureStatus_Available)
+    {
+        return;
+    }
+
+    g_hInfoCookie = RegClientCookie("rlze_class_info_hidden", "Redline ZE: automatic class info box turned off", CookieAccess_Private);
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (IsClientConnected(i) && AreClientCookiesCached(i))
+        {
+            OnClientCookiesCached(i);
+        }
+    }
+}
+
+public void Frame_ClientPrefsAdded()
+{
+    InitInfoCookie();
+    if (g_hInfoCookie == null)
+    {
+        LogMessage("clientprefs was loaded after this plugin: reload rlze_classes to save the class info setting.");
+    }
+}
+
+public void OnClientCookiesCached(int client)
+{
+    if (g_hInfoCookie == null || IsFakeClient(client))
+    {
+        return;
+    }
+    if (g_bInfoChosen[client])
+    {
+        SaveInfoHidden(client); // they chose before their cookies loaded: the choice wins
+        return;
+    }
+
+    char value[BUF_TINY];
+    GetClientCookie(client, g_hInfoCookie, value, sizeof(value));
+    g_bInfoHidden[client] = StrEqual(value, "1");
+}
+
+void SaveInfoHidden(int client)
+{
+    if (g_hInfoCookie != null && AreClientCookiesCached(client))
+    {
+        SetClientCookie(client, g_hInfoCookie, g_bInfoHidden[client] ? "1" : "0");
+    }
+}
 
 float GetCvarFloat(const char[] name, float fallback)
 {
@@ -1434,7 +1658,6 @@ public Action Cmd_ClassInfo(int client, int args)
         return Plugin_Handled;
     }
 
-    g_bInfoHidden[client] = false;
     ShowClassInfo(client, IsRedlineEnabled() && RLZE_IsPlayerZombie(client), cls, false);
     return Plugin_Handled;
 }
@@ -1471,7 +1694,7 @@ void ShowClassInfo(int client, bool zombie, TFClassType cls, bool automatic)
 
     panel.DrawText(" ");
     panel.DrawItem("Got it");
-    panel.DrawItem("Hide these for the rest of the map");
+    panel.DrawItem(g_bInfoHidden[client] ? "Show this box automatically: OFF (turn on)" : "Show this box automatically: ON (turn off)");
     panel.DrawText(" ");
     panel.DrawText("Type !ci to see this again.");
 
@@ -1483,8 +1706,11 @@ public int ClassInfoPanelHandler(Menu menu, MenuAction action, int param1, int p
 {
     if (action == MenuAction_Select && param2 == 2 && param1 > 0 && param1 <= MaxClients)
     {
-        g_bInfoHidden[param1] = true;
-        PrintToChat(param1, "%s \x07EBEBEBClass info hidden for this map. Type \x07FFD700!ci \x07EBEBEBto see it again.", RLZE_CHAT_TAG);
+        g_bInfoHidden[param1] = !g_bInfoHidden[param1];
+        g_bInfoChosen[param1] = true;
+        SaveInfoHidden(param1);
+        PrintToChat(param1, "%s \x07EBEBEBAutomatic class info is now \x07FFD700%s\x07EBEBEB. Type \x07FFD700!ci \x07EBEBEBto open it any time.", RLZE_CHAT_TAG,
+            g_bInfoHidden[param1] ? "off" : "on");
     }
     return 0;
 }
@@ -1614,6 +1840,11 @@ void AddZombieClassLines(Panel panel, TFClassType cls)
         {
             AddInfoLine(panel, "- Knocked back 10%% more.");
         }
+        case TFClass_Engineer:
+        {
+            AddInfoLine(panel, "- You can't build: Zombies only keep their melee weapon.");
+            AddInfoLine(panel, "- Takes normal knockback.");
+        }
         case TFClass_Sniper:
         {
             AddInfoLine(panel, "- Swing your melee at a wall to climb it: one boost every %.1fs,", GetCvarFloat("sm_rlze_sniper_climb_cooldown", 1.5));
@@ -1628,4 +1859,74 @@ void AddZombieClassLines(Panel panel, TFClassType cls)
         }
     }
     AddInfoLine(panel, "- Zombies take no fall damage.");
+}
+
+// ========================================================================
+// 7. Command Menu (!cmds / !zmenu)
+// ========================================================================
+
+public Action Cmd_CommandMenu(int client, int args)
+{
+    if (client <= 0 || !IsClientInGame(client))
+    {
+        return Plugin_Handled;
+    }
+
+    // Command name (without sm_), then what the menu shows
+    static const char entries[][][] =
+    {
+        { "ci",        "!ci - what Redline changes about your class" },
+        { "stuck",     "!stuck - free yourself from a wall or prop" },
+        { "fl",        "!fl - flashlight on / off" },
+        { "tp",        "!tp - third-person view (!fp to go back)" },
+        { "item",      "!item - use the map item you hold" },
+        { "drop",      "!drop - drop the map item you hold" },
+        { "vl",        "!vl - vote for a Tactical Leader" },
+        { "rtv",       "!rtv - rock the vote (change map)" },
+        { "nominate",  "!nominate - suggest the next map" },
+        { "nomlist",   "!nomlist - maps nominated so far" },
+        { "voteslay",  "!voteslay - vote to slay a player" },
+        { "votemute",  "!votemute - vote to mute a player's voice" },
+        { "votegag",   "!votegag - vote to block a player's chat" },
+        { "votekick",  "!votekick - vote to kick a player" },
+        { "suggest",   "!suggest <text> - send us an idea" },
+        { "bug",       "!bug <text> - report a bug" }
+    };
+
+    Menu menu = new Menu(MenuHandler_Commands);
+    menu.SetTitle("Redline ZE commands:");
+
+    char command[BUF_SMALL];
+    for (int i = 0; i < sizeof(entries); i++)
+    {
+        Format(command, sizeof(command), "sm_%s", entries[i][0]);
+        if (CommandExists(command)) // its plugin may not be loaded
+        {
+            menu.AddItem(command, entries[i][1]);
+        }
+    }
+
+    menu.Display(client, 30);
+    return Plugin_Handled;
+}
+
+public int MenuHandler_Commands(Menu menu, MenuAction action, int param1, int param2)
+{
+    if (action == MenuAction_End)
+    {
+        delete menu;
+    }
+    else if (action == MenuAction_Select)
+    {
+        char command[BUF_SMALL];
+        menu.GetItem(param2, command, sizeof(command));
+        if (IsClientInGame(param1) && CommandExists(command))
+        {
+            // Run it as if typed in chat, so commands that answer with ReplyToCommand answer in chat
+            ReplySource old = SetCmdReplySource(SM_REPLY_TO_CHAT);
+            FakeClientCommand(param1, "%s", command);
+            SetCmdReplySource(old);
+        }
+    }
+    return 0;
 }

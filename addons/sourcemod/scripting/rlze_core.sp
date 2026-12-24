@@ -1006,8 +1006,7 @@ public Action Command_JoinClass(int client, const char[] command, int argc)
     }
 
     if (!IsModEnabled() || !g_bRoundActive || client <= 0 || !IsClientInGame(client) || argc < 1
-        || !IsPlayerAlive(client) || !g_bIsZombie[client] || TF2_GetClientTeam(client) != TFTeam_Red
-        || GetGameTime() > g_flClassChangeUntil[client])
+        || !IsPlayerAlive(client) || !g_bIsZombie[client] || TF2_GetClientTeam(client) != TFTeam_Red)
     {
         return Plugin_Continue; // stock TF2: the new class applies on the next respawn
     }
@@ -1015,9 +1014,22 @@ public Action Command_JoinClass(int client, const char[] command, int argc)
     char arg[BUF_SMALL];
     GetCmdArg(1, arg, sizeof(arg));
     TFClassType wanted = TF2_GetClass(arg);
-    if (wanted == TFClass_Unknown || wanted == TF2_GetPlayerClass(client))
+    bool inWindow = GetGameTime() <= g_flClassChangeUntil[client];
+    if (!inWindow || wanted == TFClass_Unknown || wanted == TF2_GetPlayerClass(client))
     {
-        return Plugin_Continue;
+        if (!IsZombieLeaveBlocked(client))
+        {
+            return Plugin_Continue;
+        }
+
+        // Stock joinclass suicides a living player outside spawn (or free-heals them inside it), which
+        // would get around the suicide block: queue the class for the next respawn ourselves
+        if (wanted != TFClass_Unknown)
+        {
+            SetEntProp(client, Prop_Send, "m_iDesiredPlayerClass", view_as<int>(wanted));
+            PrintToChat(client, "%s Your new class applies the next time you respawn.", RLZE_CHAT_TAG);
+        }
+        return Plugin_Handled;
     }
 
     g_flClassChangeUntil[client] = 0.0; // once per spawn
@@ -1613,7 +1625,7 @@ public Action OnClientTakeDamage(int victim, int &attacker, int &inflictor, floa
     }
 
     int melee = GetPlayerWeaponSlot(attacker, TFWeaponSlot_Melee);
-    if (melee <= MaxClients || !IsValidEntity(melee) || weapon != melee)
+    if (melee <= MaxClients || !IsValidEntity(melee) || weapon != melee || !IsMeleeSwing(damagecustom))
     {
         return Plugin_Continue;
     }
@@ -1654,6 +1666,13 @@ public Action OnClientTakeDamage(int victim, int &attacker, int &inflictor, floa
 
 // Taunt kills that should kill outright. The Soldier Kamikaze (TF_CUSTOM_TAUNT_GRENADE) is left out on
 // purpose: it only deals its normal damage.
+// Balls, ornaments, the Caber blast, bleed and afterburn all name the melee as their weapon
+bool IsMeleeSwing(int damagecustom)
+{
+    return damagecustom != TF_CUSTOM_BASEBALL && damagecustom != TF_CUSTOM_STICKBOMB_EXPLOSION
+        && damagecustom != TF_CUSTOM_BLEEDING && damagecustom != TF_CUSTOM_BURNING;
+}
+
 bool IsSpycicle(int weapon)
 {
     return weapon > MaxClients && IsValidEntity(weapon)

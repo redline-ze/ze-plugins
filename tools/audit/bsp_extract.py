@@ -4,7 +4,7 @@
 Runs where the BSPs and the TF2 VPKs live (the VPS) and prints one JSON object per map on stdout.
 It never writes a file. Usually piped over ssh by tools/audit/run_audit.sh:
 
-    ssh tf2-vps '~/redline-ze/.venv/bin/python - --tools ~/redline-ze/tools --tf2 ~/tf2server \
+    ssh tf2-vps '~/ze-plugins/.venv/bin/python - --tools ~/ze-plugins/tools --tf2 ~/tf2server \
         --css-vpk ~/css_assets/cstrike/cstrike_pak_dir.vpk --fastdl /var/www/html/tf \
         ~/tf2server/tf/maps/ze_x_tf2.bsp=~/raw_css_maps/ze_x.bsp ...' < tools/audit/bsp_extract.py
 

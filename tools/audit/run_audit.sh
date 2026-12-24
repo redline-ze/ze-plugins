@@ -13,8 +13,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 SSH_HOST=${SSH_HOST:-tf2-vps}
-REMOTE_PY=${REMOTE_PY:-'~/redline-ze/.venv/bin/python'}
-REMOTE_TOOLS=${REMOTE_TOOLS:-'~/redline-ze/tools'}
+REMOTE_PY=${REMOTE_PY:-'~/ze-plugins/.venv/bin/python'}
+REMOTE_TOOLS=${REMOTE_TOOLS:-'~/ze-plugins/tools'}
 TF2_ROOT=${TF2_ROOT:-'~/tf2server'}
 MAPS_DIR=${MAPS_DIR:-'~/tf2server/tf/maps'}
 CSS_VPK=${CSS_VPK:-'~/css_assets/cstrike/cstrike_pak_dir.vpk'}

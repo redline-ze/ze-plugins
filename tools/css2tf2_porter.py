@@ -347,6 +347,19 @@ SCRIPT_KEYS = {"vscripts", "thinkfunction"}
 CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 
+def _takes_passed_value(target: str, inp: str, param: str, is_client_target) -> bool:
+    """An input with no parameter receives the upstream output's value at run time (logic_case InValue...),
+    which can't be checked here. True when that value could become a command, output or script."""
+    if param:
+        return False
+    return inp in SCRIPT_INPUTS or inp == "addoutput" or (inp == "command" and not is_client_target(target))
+
+
+def _addoutput_fields(rest: str) -> list[str]:
+    """InputAddOutput turns every ':' into ',' before the output is parsed, so both separate fields."""
+    return rest.replace(":", ",").split(",", 4)
+
+
 def _sanitize_statement(stmt: str, allowed: set[str], report: PortReport) -> str | None:
     """Return the statement to keep (possibly rewritten), or None to drop it."""
     if CONTROL_CHARS_RE.search(stmt):
@@ -424,8 +437,13 @@ def sanitize_server_commands(entities: list[KVList], report: PortReport, extra_a
                 continue
             sep = "\x1b" if "\x1b" in v else ","
             parts = v.split(sep, 4)
-            if len(parts) >= 3:
+            if len(parts) >= 2:
                 target, inp = parts[0], parts[1].strip().lower()
+                param = parts[2] if len(parts) >= 3 else ""
+                if _takes_passed_value(target, inp, param, is_client_target):
+                    report.servercmd_blocked.append(f"[passed value] {target}:{parts[1]}")
+                    continue
+            if len(parts) >= 3:
                 if inp in SCRIPT_INPUTS:
                     report.servercmd_blocked.append(f"[vscript input] {target}:{parts[1]} {parts[2]}")
                     continue
@@ -451,15 +469,20 @@ def _sanitize_addoutput(param: str, allowed: set[str], report: PortReport, is_cl
     if head.lower() in SCRIPT_KEYS:
         report.servercmd_blocked.append(f"[vscript AddOutput] {param}")
         return None
-    sub = rest.split(":", 4)
-    if len(sub) < 3:
+    sub = _addoutput_fields(rest)
+    if len(sub) < 2:
         return param  # a plain keyvalue change
     inp = sub[1].strip().lower()
+    if _takes_passed_value(sub[0], inp, sub[2] if len(sub) >= 3 else "", is_client_target):
+        report.servercmd_blocked.append(f"[passed value AddOutput] {param}")
+        return None
+    if len(sub) < 3:
+        return param
     if inp in SCRIPT_INPUTS:
         report.servercmd_blocked.append(f"[vscript AddOutput] {param}")
         return None
     if inp == "addoutput":
-        # The engine splits on ':' too, so a nested AddOutput's param has no ':' and can only set a
+        # A nested AddOutput's param is one field (no ':' or ','), so it can only set a
         # keyvalue ("gravity 0.25", "targetname winner"); check it for script keys like any other.
         return param if _sanitize_addoutput(sub[2], allowed, report, is_client_target) is not None else None
     if inp == "command" and not is_client_target(sub[0]):
@@ -475,7 +498,7 @@ def _sanitize_addoutput(param: str, allowed: set[str], report: PortReport, is_cl
 def _collect_addoutput_names(param: str, out: set[str]) -> None:
     """Collect any targetname or classname written by an AddOutput (including a nested AddOutput)."""
     head, _, rest = param.strip().partition(" ")
-    sub = rest.split(":", 4)
+    sub = _addoutput_fields(rest)
     if len(sub) < 3:
         if head.lower() in ("targetname", "classname") and rest.strip():
             out.add(rest.strip().lower())

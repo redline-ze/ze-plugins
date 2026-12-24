@@ -65,6 +65,38 @@ class SanitizerTests(unittest.TestCase):
         outputs, _ = run(relay("door,AddOutput,speed 200,0,-1"))
         self.assertEqual(outputs, ["door,AddOutput,speed 200,0,-1"])
 
+    # --- audit: separator and passed-value bypasses -----------------------
+    def test_addoutput_comma_command_under_escape_separator(self):
+        # InputAddOutput turns ':' into ',', so a comma form reaches the engine just the same
+        esc = "r\x1bAddOutput\x1bOnUser1 srv,Command," + EVIL + ",0,-1\x1b0\x1b-1"
+        self.assertBlocked(*run(SRV, relay(esc)))
+
+    def test_addoutput_comma_runscriptcode_under_escape_separator(self):
+        esc = "r\x1bAddOutput\x1bOnUser1 !self,RunScriptCode,doit(),0,-1\x1b0\x1b-1"
+        outputs, report = run(relay(esc))
+        self.assertEqual(outputs, [])
+        self.assertTrue(report.servercmd_blocked)
+
+    def test_addoutput_comma_targetname_rename_bypass(self):
+        cl = [("classname", "point_clientcommand"), ("targetname", "cl")]
+        rename = "x\x1bAddOutput\x1bOnUser1 srv,AddOutput,targetname cl,0,-1\x1b0\x1b-1"
+        outputs, _ = run(cl, SRV, relay(rename), relay("cl,Command," + EVIL + ",0,-1"))
+        self.assertFalse(any("rcon_password" in o for o in outputs), outputs)
+
+    def test_inputs_that_take_a_passed_value_dropped(self):
+        # With no parameter, the engine hands the upstream output's value to the input
+        for out in ("srv,Command", "srv,Command,,0,-1", "r,AddOutput", "r,AddOutput,,0,-1",
+                    "r,RunScriptCode", "r,AddOutput,OnUser1 srv:Command,0,-1",
+                    "r,AddOutput,OnUser1 r:AddOutput,0,-1",
+                    "r,AddOutput,OnUser1 r:AddOutput::0:-1,0,-1"):
+            with self.subTest(out=out):
+                outputs, report = run(SRV, relay(out))
+                self.assertEqual(outputs, [])
+
+    def test_two_field_ordinary_input_kept(self):
+        outputs, _ = run(relay("door,Open"))
+        self.assertEqual(outputs, ["door,Open"])
+
     # --- bypasses found in review ----------------------------------------
     def test_exec_blocked(self):
         self.assertBlocked(*run(SRV, relay("srv,Command,exec evil.cfg;" + EVIL + ",0,-1")))

@@ -736,6 +736,8 @@ public void OnMapEnd()
     CancelStageWinTimer();
     RestoreOverriddenConVars();
     RLZE_RestoreConVars(g_hMapTunables);
+    // The next map's entities must not inherit "always"; OnConfigsExecuted sets it again if allowed
+    RLZE_RestoreConVar(g_hCvarOriginals, "sv_allow_point_servercommand");
     CleanupAllFlashlights();
 }
 

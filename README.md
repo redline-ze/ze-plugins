@@ -65,6 +65,7 @@ Older release notes: see [CHANGELOG.md](CHANGELOG.md).
 | **`!voteslay`**, **`!votemute`**, **`!votegag`**, **`!votekick`** `[name]` | All players | Start a player vote to slay, voice-mute, chat-gag or kick someone (no name opens a player list) |
 | **`!suggest <idea>`**, **`!bug <what went wrong>`** (also `!feedback`) | All players | Send an idea or a bug report to the Redline team (see [Feedback & Suggestions](#-feedback--suggestions)) |
 | **`!stuck`** / `!zstuck` | All players | Free yourself from props / walls (nearest free spot, else your last safe position if no door or wall is in between; `8s` cooldown) |
+| **`!taunt`** | All living players | Do the taunt of the weapon you are holding (`/taunt` stays silent) |
 | **Huntsman / Fortified Compound** | BLU Sniper | Arrows explode on impact, damaging nearby Zombies |
 | **Human Pyro airblast** | BLU Pyro | One airblast every `sm_rlze_airblast_cooldown` seconds |
 | **Build Sentry (Stock Wrench)** | BLU Engineer | Deploys rapid **Mini-Sentry** + passive `+10` metal regeneration |

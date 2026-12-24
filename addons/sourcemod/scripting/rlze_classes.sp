@@ -139,6 +139,7 @@ public void OnPluginStart()
     RegConsoleCmd("sm_vl", Cmd_VoteLeader, "Vote for a Survivor Tactical Leader.");
     RegConsoleCmd("sm_classinfo", Cmd_ClassInfo, "Show what Redline changes about your current class.");
     RegConsoleCmd("sm_ci", Cmd_ClassInfo, "Show what Redline changes about your current class.");
+    RegConsoleCmd("sm_taunt", Cmd_Taunt, "Taunt with the weapon you are holding.");
     RegConsoleCmd("sm_cmds", Cmd_CommandMenu, "Open a menu of the player commands.");
     RegConsoleCmd("sm_zmenu", Cmd_CommandMenu, "Open a menu of the player commands.");
     RegAdminCmd("sm_rlze_leader", AdminCmd_SetLeader, ADMFLAG_GENERIC, "sm_rlze_leader <#userid|name> - Force assign the Round Leader.");
@@ -1865,6 +1866,16 @@ void AddZombieClassLines(Panel panel, TFClassType cls)
 // 7. Command Menu (!cmds / !zmenu)
 // ========================================================================
 
+// The game applies its own rules (on the ground, not stunned, not already taunting)
+public Action Cmd_Taunt(int client, int args)
+{
+    if (client > 0 && IsClientInGame(client) && IsPlayerAlive(client))
+    {
+        FakeClientCommand(client, "taunt");
+    }
+    return Plugin_Handled;
+}
+
 public Action Cmd_CommandMenu(int client, int args)
 {
     if (client <= 0 || !IsClientInGame(client))
@@ -1877,6 +1888,7 @@ public Action Cmd_CommandMenu(int client, int args)
     {
         { "ci",        "!ci - what Redline changes about your class" },
         { "stuck",     "!stuck - free yourself from a wall or prop" },
+        { "taunt",     "!taunt - taunt with your weapon" },
         { "fl",        "!fl - flashlight on / off" },
         { "tp",        "!tp - third-person view (!fp to go back)" },
         { "item",      "!item - use the map item you hold" },

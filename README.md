@@ -58,12 +58,13 @@ Older release notes: see [CHANGELOG.md](CHANGELOG.md).
 | **Equip The Atomizer** | BLU Scout | Unlocks **1 mid-air jump** (exact double-jump; stock Scout is single-jump only) |
 | **Hold `W` / `S` near a ladder** | All players | Climb CS:S `func_ladder` volumes at up to `310 HU/s`, strafe with `A` / `D`, and press `Space` to jump off |
 | **Zombie Sniper melee swing at a wall** | RED Zombie Sniper | Launch upward when a surface is detected within `75 HU` (one boost per `1.5s`, up to `3` before landing) |
-| **`!tp`** / `!thirdperson`, **`!fp`** / `!firstperson` | All players, every map | Switch to third-person view and back (kept after respawning) |
+| **`!cmds`** / `!zmenu` | All players | Open a menu of the player commands with a short description of each; picking one runs it |
+| **`!tp`** / `!thirdperson`, **`!fp`** / `!firstperson` | All players, every map | Switch to third-person view and back (kept after respawning, and saved between maps and visits when SourceMod's `clientprefs` is running) |
 | **Change class right after spawning** | RED Zombies | Switch class on the spot, once: within `20s` of an Alpha spawn, `5s` of a regular spawn or infection |
-| **`!ci`** / `!classinfo` | All players | Show what Redline changes about your current class (also shown automatically the first time you play each class on a map) |
+| **`!ci`** / `!classinfo` | All players | Show what Redline changes about your current class (also shown automatically the first time you play each class on a map; option 2 in the box turns that on or off, and is saved like `!tp`) |
 | **`!voteslay`**, **`!votemute`**, **`!votegag`**, **`!votekick`** `[name]` | All players | Start a player vote to slay, voice-mute, chat-gag or kick someone (no name opens a player list) |
 | **`!suggest <idea>`**, **`!bug <what went wrong>`** (also `!feedback`) | All players | Send an idea or a bug report to the Redline team (see [Feedback & Suggestions](#-feedback--suggestions)) |
-| **`!stuck`** or `sm_stuck` | All players | Free yourself from props / walls (nearest free spot, else your last safe position if no door or wall is in between; `8s` cooldown) |
+| **`!stuck`** / `!zstuck` | All players | Free yourself from props / walls (nearest free spot, else your last safe position if no door or wall is in between; `8s` cooldown) |
 | **Huntsman / Fortified Compound** | BLU Sniper | Arrows explode on impact, damaging nearby Zombies |
 | **Human Pyro airblast** | BLU Pyro | One airblast every `sm_rlze_airblast_cooldown` seconds |
 | **Build Sentry (Stock Wrench)** | BLU Engineer | Deploys rapid **Mini-Sentry** + passive `+10` metal regeneration |
@@ -253,6 +254,9 @@ Each module auto-generates its own `.cfg` file inside `tf/cfg/sourcemod/` on fir
 | `sm_rlze_nobuild_teleport_radius` | `192.0` | No buildings this close to a map teleport destination; one placed there is removed and refunded (`0` = off). |
 | `sm_rlze_leader_cooldown` | `8.0` | Seconds between Tactical Leader voice/beacon callouts. |
 | `sm_rlze_class_info` | `1` | Show the class info box the first time a player spawns as each class (per team, per map). |
+| `sm_rlze_spy_reveal` | `1` | When only Spies are left among the living Survivors, ping their positions to the Zombies (red ring and a marker that stays where the Spy was). |
+| `sm_rlze_spy_reveal_delay` | `15.0` | Seconds with only Spies left before the first ping. |
+| `sm_rlze_spy_reveal_interval` | `8.0` | Seconds between two pings. |
 
 ### `redline_ze_votes.cfg`
 | ConVar | Default | Description |

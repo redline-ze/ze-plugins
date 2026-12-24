@@ -4,6 +4,11 @@ Release notes for Redline ZE. The newest release is also summarised in the [READ
 
 ## Unreleased
 
+* **Quick wins:**
+  * **Command menu (`rlze_classes`):** `!cmds` / `!zmenu` opens a menu of the player commands with a short description of each; picking one runs it. Commands whose plugin isn't loaded are left out. `!zstuck` (`rlze_combat`) does the same as `!stuck`.
+  * **Saved settings (`rlze_classes`, `rlze_mapbridge`):** The third-person view and the automatic class info box setting are saved per player with SourceMod's `clientprefs`. Without it they last until disconnect or map change, as before. Option 2 in the class info box is now an on/off toggle, and `!ci` only opens the box: it no longer turns the automatic box back on.
+  * **Last-Spy reveal (`rlze_classes`):** When every living Survivor is a Spy, their positions are pinged to the Zombies (red ring and a 4-second marker) after 15 s, then every 8 s. The marker stays where the Spy was. New `sm_rlze_spy_reveal`, `sm_rlze_spy_reveal_delay` and `sm_rlze_spy_reveal_interval`.
+  * **Zombie Engineer info (`rlze_classes`):** The class info box now says that a Zombie Engineer can't build and takes normal knockback.
 * **Hardening:**
   * **Porter:** The server command check now reads `AddOutput` parameters the way the engine does, and drops command, `AddOutput` and script inputs that have no parameter of their own.
   * **Zombie class change (`rlze_core`):** A Zombie covered by `sm_rlze_block_zombie_suicide` who picks a class outside the change window gets it on the next respawn.

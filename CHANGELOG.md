@@ -4,6 +4,7 @@ Release notes for Redline ZE. The newest release is also summarised in the [READ
 
 ## Unreleased
 
+* **`!taunt` (`rlze_classes`):** `!taunt` (silent: `/taunt`) does the weapon taunt, and is listed in `!cmds`.
 * **Quick wins:**
   * **Command menu (`rlze_classes`):** `!cmds` / `!zmenu` opens a menu of the player commands with a short description of each; picking one runs it. Commands whose plugin isn't loaded are left out. `!zstuck` (`rlze_combat`) does the same as `!stuck`.
   * **Saved settings (`rlze_classes`, `rlze_mapbridge`):** The third-person view and the automatic class info box setting are saved per player with SourceMod's `clientprefs`. Without it they last until disconnect or map change, as before. Option 2 in the class info box is now an on/off toggle, and `!ci` only opens the box: it no longer turns the automatic box back on.

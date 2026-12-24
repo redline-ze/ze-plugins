@@ -4,6 +4,11 @@ Release notes for Redline ZE. The newest release is also summarised in the [READ
 
 ## Unreleased
 
+* **Hardening:**
+  * **Porter:** The server command check now reads `AddOutput` parameters the way the engine does, and drops command, `AddOutput` and script inputs that have no parameter of their own.
+  * **Zombie class change (`rlze_core`):** A Zombie covered by `sm_rlze_block_zombie_suicide` who picks a class outside the change window gets it on the next respawn.
+  * **Infection (`rlze_core`):** Only a real melee swing counts as an infection hit. Balls, ornaments, the Caber blast, bleed and afterburn do their normal damage.
+  * **Map change (`rlze_mapbridge`):** `sv_allow_point_servercommand` is restored at map end.
 * **Zombie Voodoo-Cursed Souls (`rlze_core`):** New `sm_rlze_zombie_voodoo_souls` (default `1`) equips each Zombie class's real Voodoo-Cursed Soul wearable and forces the zombie skin. It works all year without turning on TF2's Halloween holiday. The wearable and forced skin are removed when a Zombie is turned back into a Survivor, changes class, or resets.
 * **Playtest 5 follow-ups (Dec 18, evening triage):**
   * **Player size and pushes (`rlze_combat`):** TF2 works out a push from the player's hull volume (damage x standard volume / own volume, capped at 1000), so at `sm_rlze_player_scale 0.72` every blast or hit pushed about 2.7x harder than stock. The old `sm_rlze_blastjump_scale 0.40` only cut Survivor self-blasts (after TF2's 1000 cap, so those jumps ended up well below stock height), which is why the Caber and every Zombie self-blast still sent players flying. New `sm_rlze_size_push_fix` (on) puts self blasts on both teams (Caber included) and hits from other players back to a stock-size push; `sm_rlze_blastjump_scale` now defaults to `1.0` on top of the fix (stock jumps), and `sm_rlze_soldier_air_control` is back to stock (`1.0`) so rocket jumps steer like TF2. The fix keeps TF2's extra push for a crouched player's own blast (stock crouch jumps are about 1.5x a standing one; a shrunken player never got it) and the Heavy's half push from others, so crouched rocket, sticky and Caber jumps are no longer about a third short.
